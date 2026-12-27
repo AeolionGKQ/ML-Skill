@@ -56,7 +56,9 @@ class Runner:
         if self.jobs > 1:
             try:
                 with joblib.parallel_config(backend="loky", inner_max_num_threads=1):
-                    return joblib.Parallel(n_jobs=self.jobs)(joblib.delayed(fit_and_score)(*t) for t in tasks)
+                    # 隔离模式（python -I）会忽略环境变量，所以在每个进程启动时再关一次缓存
+                    quiet = dict(initializer=setattr, initargs=(sys, "dont_write_bytecode", True))
+                    return joblib.Parallel(n_jobs=self.jobs, **quiet)(joblib.delayed(fit_and_score)(*t) for t in tasks)
             except (OSError, RuntimeError, ImportError) as exc:
                 log(f"无法并行，改为逐个执行：{exc}")
                 self.jobs = 1

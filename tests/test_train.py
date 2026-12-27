@@ -1,5 +1,8 @@
 """从命令行跑完整流程：A1、A2、A3、A10、A11、A12、A13、A14。"""
 import json
+import shutil
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import joblib
@@ -158,6 +161,18 @@ def test_a13_other_folder_with_chinese_and_spaces(cli, save, tmp_path):
     assert "抗拉强度" in r["message"] and "抗拉强度" in (r.folder / "report.html").read_text(encoding="utf-8")
     assert json.loads((r.folder / "reproduce/run.json").read_text(encoding="utf-8"))["raw"][0]["sha256"]
     assert {p: p.stat().st_mtime_ns for p in SKILL.rglob("*")} == before
+
+
+@pytest.mark.parametrize("mode", [[], ["-I"]])
+def test_a13_leaves_no_cache_in_skill_folder(save, tmp_path, mode):
+    skill = tmp_path / "skill"
+    shutil.copytree(SKILL, skill, ignore=shutil.ignore_patterns("__pycache__"))
+    before = sorted(skill.rglob("*"))
+    done = subprocess.run([sys.executable, *mode, str(skill / "scripts/run.py"), "train", "--data", str(save(make_history())),
+                           "--target", "抗拉强度", "--id", "样品编号", "--exclude", *others("抗拉强度"),
+                           "--models", "ridge", "pls", "--jobs", "2"], cwd=tmp_path, capture_output=True, timeout=300)
+    assert done.returncode == 0 and "无法并行" not in done.stderr.decode("utf-8", "replace")
+    assert sorted(skill.rglob("*")) == before
 
 
 def test_a13_refuses_to_write_into_skill_folder(cli, save):
