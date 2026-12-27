@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ f.target }}预测报告</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --series-1: #257de0; --series-2: #f47230; --quiet: #b9bec6;
+  --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d; --tint: 37 125 224;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --series-1: #338ced; --series-2: #e76624; --quiet: #5c626b;
+    --tint: 51 140 237;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 16px/1.75 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+main { max-width: 800px; margin: 0 auto; padding: 40px 20px 72px; }
+h1 { font-size: 30px; line-height: 1.35; margin: 0 0 12px; font-weight: 650; text-wrap: balance; }
+h2 { font-size: 20px; margin: 0 0 4px; font-weight: 650; }
+p { margin: 0 0 12px; max-width: 44em; }
+.meta, .hint { color: var(--ink-2); font-size: 14px; }
+.meta { margin-bottom: 20px; }
+section { background: var(--surface); border-radius: 10px; padding: 24px; margin-top: 16px; }
+.lead { padding: 28px 24px; }
+.lead p { font-size: 17px; }
+.verdict { display: flex; gap: 14px; align-items: flex-start; margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--grid); }
+.verdict svg { flex: none; width: 28px; height: 28px; margin-top: 2px; }
+.verdict strong { display: block; font-size: 18px; }
+.verdict p { font-size: 16px; margin: 2px 0 0; }
+.verdict .hint { font-size: 14px; }
+ul { margin: 8px 0 0; padding-left: 1.3em; }
+li { margin-bottom: 6px; max-width: 44em; }
+.scroll { overflow-x: auto; margin-top: 12px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th { text-align: left; font-weight: 500; color: var(--ink-2); padding: 6px 12px 6px 0; border-bottom: 1px solid var(--axis); white-space: nowrap; }
+td { padding: 9px 12px 9px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.name { font-weight: 600; white-space: nowrap; }
+.plain { color: var(--ink-2); font-size: 13px; line-height: 1.55; }
+.pick { display: inline-block; font-size: 12px; font-weight: 500; border: 1px solid var(--axis); border-radius: 4px; padding: 0 6px; margin-left: 6px; }
+.bar { height: 10px; border-radius: 0 4px 4px 0; background: var(--quiet); min-width: 2px; }
+.bar.strong { background: var(--series-1); }
+.bars { display: grid; grid-template-columns: minmax(64px, max-content) 1fr max-content; gap: 10px 12px; align-items: center; margin-top: 16px; font-size: 14px; }
+.bars .label { max-width: 14em; overflow-wrap: anywhere; }
+.bars .value { font-variant-numeric: tabular-nums; text-align: right; }
+.track { position: relative; height: 24px; display: flex; align-items: center; outline-offset: 2px; }
+.track .bar { height: 14px; background: var(--series-1); }
+.track .bar.worst { background: var(--series-2); }
+.track:hover .bar, .track:focus-visible .bar { filter: brightness(1.12); }
+.track i { position: absolute; top: -5px; bottom: -5px; border-left: 1.5px dashed var(--ink-2); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 14px; color: var(--ink-2); margin-top: 10px; }
+.legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--series-1); margin-right: 6px; }
+.legend .w::before { background: var(--series-2); }
+.legend .d::before { width: 16px; height: 0; border-radius: 0; background: none; border-top: 1.5px dashed var(--ink-2); vertical-align: middle; }
+.scatter { display: block; width: 100%; max-width: 560px; margin: 8px auto 0; }
+.grid { stroke: var(--grid); } .axis { stroke: var(--axis); }
+.ideal { stroke: var(--ink-2); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.tick { fill: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.dot { fill: var(--series-1); stroke: var(--surface); stroke-width: 1.5; }
+.dot.worst { fill: var(--series-2); }
+.dot.on { stroke: var(--ink); stroke-width: 2; }
+.matrix td, .matrix th { text-align: center; padding: 10px; border: 2px solid var(--surface); }
+.matrix th { white-space: normal; }
+.matrix th[scope=row] { text-align: right; }
+details { margin-top: 16px; }
+summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; font-size: 14px; margin: 12px 0 0; }
+dt { color: var(--ink-2); } dd { margin: 0; overflow-wrap: anywhere; }
+#tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--surface); padding: 6px 10px; border-radius: 6px; font-size: 13px; line-height: 1.5; white-space: pre-line; max-width: 280px; opacity: 0; z-index: 9; }
+@media (max-width: 560px) {
+  main { padding: 24px 12px 48px; } h1 { font-size: 24px; } section { padding: 18px 16px; }
+  .wide { display: none; } dl { grid-template-columns: 1fr; gap: 0; } dd { margin-bottom: 8px; }
+}
+@media print { body { background: #fff; } section { break-inside: avoid; padding: 12px 0; } }
+</style>
+</head>
+<body>
+<main>
+<section class="lead">
+  <h1>{{ c.headline }}</h1>
+  <p>{{ c.detail }}{{ c.usual }}</p>
+  <p class="meta">用了 {{ f.rows }} 行数据、{{ f.samples }} 个样品、{{ f.features | length }} 个影响因素 · {{ now }}</p>
+  <div class="verdict">
+    {% set v = f.comparison.verdict %}
+    <svg viewBox="0 0 28 28" aria-hidden="true">
+      {% if v == "clear" %}
+      <circle cx="14" cy="14" r="14" fill="var(--good)"/><path d="M8 14.5l4 4 8-9" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      {% elif v == "none" %}
+      <circle cx="14" cy="14" r="14" fill="var(--critical)"/><path d="M9 9l10 10M19 9L9 19" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>
+      {% else %}
+      <circle cx="14" cy="14" r="14" fill="var(--warning)"/><path d="M14 7v9M14 20.5v.5" fill="none" stroke="#0b0b0b" stroke-width="2.8" stroke-linecap="round"/>
+      {% endif %}
+    </svg>
+    <div><strong>{{ f.comparison.verdict_text }}</strong><p>{{ c.advice }}</p>
+    <p class="hint">“基线”指不用模型，{{ "直接猜中位数" if regression else "总是猜最常见的类别" }}。</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>使用前请注意</h2>
+  <ul>{% for item in c.cautions %}<li>{{ item }}</li>{% endfor %}</ul>
+</section>
+
+<section>
+  <h2>算法排行榜</h2>
+  <p class="hint">{% if regression %}数字是选算法阶段的平均误差{{ "（" ~ f.unit ~ "）" if f.unit }}，越小越好。{% else %}数字是选算法阶段的综合得分（宏平均 F1），满分 1，越大越好。{% endif %}
+  它只用来挑算法，最终成绩以最上面的结论为准。</p>
+  <div class="scroll"><table>
+    <thead><tr><th>算法</th><th class="wide" style="width:30%"></th><th class="n">{{ "平均误差" if regression else "综合得分" }}</th><th class="n wide">各次波动</th></tr></thead>
+    <tbody>
+    {% for e in board %}
+    <tr>
+      <td><span class="name">{{ e.label }}</span>{% if e.selected %}<span class="pick">选用</span>{% endif %}
+        <div class="plain">{{ e.plain }}{% if e.note %}。{{ e.status ~ "：" if e.status != "完成" }}{{ e.note }}{% endif %}</div></td>
+      {% if e.loss is not none %}
+      <td class="wide" style="padding-top:18px"><div class="bar{{ " strong" if e.selected }}" style="width:{{ (score(e) / board_max * 100) | round(1) }}%"></div></td>
+      <td class="n">{{ score(e) | num }}</td><td class="n wide">±{{ e.std | num(2) }}</td>
+      {% else %}
+      <td class="wide"></td><td class="n">{{ e.status }}</td><td class="n wide">—</td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if f.algorithm.name != f.algorithm.lowest_error %}
+  <p class="hint" style="margin-top:12px">{{ f.algorithm.lowest_error_label }}的数字最好，但和{{ f.algorithm.label }}的差距在正常波动之内，所以选了更简单的{{ f.algorithm.label }}。</p>
+  {% endif %}
+</section>
+
+{% if regression %}
+<section>
+  <h2>预测得准不准</h2>
+  <p class="hint">每个点是一次检验，点越靠近斜线越准。{{ "每次检验用的数据都没有参与那一次训练，但参与过挑选算法。" if f.validation.inner_missing else "这些数据没有参与训练。" }}{% if scatter.shown < scatter.total %}点太多，随机显示了 {{ scatter.total }} 个中的 {{ scatter.shown }} 个。{% endif %}</p>
+  <div class="legend">
+    <span>检验数据</span>{% if scatter.worst %}<span class="w">误差最大的{{ f.group_name }}：{{ scatter.worst }}</span>{% endif %}<span class="d">预测完全准确</span>
+  </div>
+  {{ scatter.svg }}
+  <details><summary>误差最大的 {{ worst_samples | length }} 次预测</summary>
+    <div class="scroll"><table>
+      <thead><tr><th>样品</th><th>来源行</th>{% if group_bars %}<th>{{ f.group_name }}</th>{% endif %}<th class="n">真实值</th><th class="n">预测值</th><th class="n">相差</th></tr></thead>
+      <tbody>{% for r in worst_samples %}<tr><td>{{ r.sample }}</td><td>{{ r.row_id }}</td>{% if group_bars %}<td>{{ r.group }}</td>{% endif %}<td class="n">{{ r.actual | num(4) }}</td><td class="n">{{ r.predicted | num(4) }}</td><td class="n">{{ "+" if r.error > 0 }}{{ r.error | num }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </details>
+</section>
+{% else %}
+<section>
+  <h2>容易认错哪些类别</h2>
+  <p class="hint">每一行是真实类别，每一列是模型的判断。颜色越深占比越高，对角线上是认对的。</p>
+  <div class="scroll"><table class="matrix">
+    <thead><tr><th>真实 \ 判断为</th>{% for l in f.final.confusion.labels %}<th scope="col">{{ l }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for row in matrix %}<tr><th scope="row">{{ f.final.confusion.labels[loop.index0] }}</th>
+      {% for cell in row %}<td style="background:rgb(var(--tint) / {{ (cell.share * 0.45) | round(2) }})">{{ cell.n }}<div class="plain">{{ cell.share | pct }}</div></td>{% endfor %}</tr>{% endfor %}</tbody>
+  </table></div>
+  {% if worst_samples %}
+  <details><summary>认错的样品（最多列出 8 个）</summary>
+    <div class="scroll"><table>
+      <thead><tr><th>样品</th><th>来源行</th><th>真实类别</th><th>判断为</th></tr></thead>
+      <tbody>{% for r in worst_samples %}<tr><td>{{ r.sample }}</td><td>{{ r.row_id }}</td><td>{{ r.actual }}</td><td>{{ r.predicted }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+
+{% macro bar_list(data, fmt, worst) %}
+<div class="bars">
+  {% for r in data.rows %}
+  <div class="label">{{ r.label }}</div>
+  <div class="track" tabindex="0" data-tip="{{ r.label }}：{{ r.tip }}"><div class="bar{{ " worst" if worst and r.strong }}" style="width:{{ r.width | round(1) }}%"></div>{% if data.mark is not none %}<i style="left:{{ data.mark | round(1) }}%"></i>{% endif %}</div>
+  <div class="value">{{ fmt(r.value) }}</div>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% if group_bars %}
+<section>
+  <h2>哪个{{ f.group_name }}最难预测</h2>
+  <p class="hint">{{ "平均误差" ~ ("（" ~ f.unit ~ "）" if f.unit else "") ~ "，越短越准" if regression else "正确率，越长越准" }}。{% if group_total > group_bars.rows | length %}只列出最差的 {{ group_bars.rows | length }} 个，共 {{ group_total }} 个。{% endif %}</p>
+  <div class="legend"><span class="d">整体水平 {{ f.final.mae | num if regression else f.final.accuracy | pct }}</span></div>
+  {{ bar_list(group_bars, num if regression else pct, true) }}
+</section>
+{% endif %}
+
+{% if factor_bars %}
+<section>
+  <h2>模型看重什么</h2>
+  <p class="hint">把某个因素打乱后，{{ "误差会增加多少" ~ ("（" ~ f.unit ~ "）" if f.unit else "") if regression else "综合得分会下降多少" }}。越长说明模型越依赖它。这不代表它是原因，调整它不一定能改变结果。</p>
+  {{ bar_list(factor_bars, num, false) }}
+</section>
+{% endif %}
+
+<section>
+  <h2>下一步</h2>
+  <ul>{% for s in c.next_steps %}<li>{{ s }}</li>{% endfor %}</ul>
+</section>
+
+<section>
+  <h2>技术附录</h2>
+  <dl>
+    <dt>检验方式</dt><dd>{{ f.validation.title }}。最终检验共 {{ f.validation.tested_rows }} 行、{{ f.validation.tested_samples }} 个样品</dd>
+    <dt>选用算法</dt><dd>{{ f.algorithm.label }}（{% for k, v in f.algorithm.params.items() %}{{ k }}={{ v }}{{ "，" if not loop.last }}{% endfor %}）</dd>
+    {% if f.validation.kind == "nested" %}<dt>各折选出的算法</dt><dd>{{ f.validation.algorithm_per_fold | join("，") }}</dd>{% endif %}
+    {% if regression %}
+    <dt>平均绝对误差 MAE</dt><dd>{{ f.final.mae | num(4) }}{{ unit }}（基线 {{ f.baseline.mae | num(4) }}）</dd>
+    <dt>均方根误差 RMSE</dt><dd>{{ f.final.rmse | num(4) }}{{ unit }}（基线 {{ f.baseline.rmse | num(4) }}）</dd>
+    <dt>决定系数 R²</dt><dd>{{ f.final.r2 | num }}</dd>
+    <dt>误差第 90 百分位</dt><dd>{{ f.final.abs_error_p90 | num(4) }}{{ unit }}</dd>
+    {% else %}
+    <dt>宏平均 F1</dt><dd>{{ f.final.macro_f1 | num }}（基线 {{ f.baseline.macro_f1 | num }}）</dd>
+    <dt>正确率</dt><dd>{{ f.final.accuracy | pct }}（基线 {{ f.baseline.accuracy | pct }}）</dd>
+    {% endif %}
+    <dt>碰巧的可能性</dt><dd>把预测结果随机打乱，仍能达到这个成绩的概率约 {{ f.comparison.chance_probability | num(2) }}</dd>
+    <dt>逐{{ f.comparison.blocks_kind }}比较</dt><dd>{{ f.comparison.blocks_total }} 个中，{{ f.comparison.blocks_better }} 个比基线好，{{ f.comparison.blocks_worse }} 个比基线差</dd>
+    <dt>使用的因素</dt><dd>{{ f.features | join("、") }}</dd>
+    {% if f.dropped %}<dt>自动排除的列</dt><dd>{% for d in f.dropped %}{{ d.column }}（{{ d.reason }}）{{ "、" if not loop.last }}{% endfor %}</dd>{% endif %}
+    <dt>保存的模型</dt><dd>用全部数据重新训练过，没有另外的独立成绩</dd>
+    <dt>运行编号</dt><dd>{{ f.run_id }}，随机种子 {{ command_seed }}</dd>
+  </dl>
+  {% if not regression %}
+  <div class="scroll"><table>
+    <thead><tr><th>类别</th><th class="n">判断为它时的准确率</th><th class="n">能认出的比例</th><th class="n">F1</th><th class="n">行数</th></tr></thead>
+    <tbody>{% for r in f.final.classes %}<tr><td>{{ r.class }}</td><td class="n">{{ r.precision | pct }}</td><td class="n">{{ r.recall | pct }}</td><td class="n">{{ r.f1 | num(2) }}</td><td class="n">{{ r.support }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+  <p class="hint" style="margin-top:16px">完整数据在同一文件夹中：evaluation.csv 是每次检验的结果，leaderboard.csv 是全部算法的成绩，splits.csv 是数据的划分方式。</p>
+</section>
+</main>
+<div id="tip" role="status"></div>
+<script>
+(function () {
+  var tip = document.getElementById("tip");
+  function show(el, x, y) {
+    tip.textContent = el.getAttribute("data-tip");
+    tip.style.opacity = 1;
+    var w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.max(8, Math.min(x + 14, innerWidth - w - 8)) + "px";
+    tip.style.top = (y + h + 24 > innerHeight ? y - h - 12 : y + 16) + "px";
+  }
+  function hide() { tip.style.opacity = 0; }
+  document.querySelectorAll(".track").forEach(function (el) {
+    el.addEventListener("pointermove", function (e) { show(el, e.clientX, e.clientY); });
+    el.addEventListener("pointerleave", hide);
+    el.addEventListener("focus", function () { var r = el.getBoundingClientRect(); show(el, r.left, r.bottom - 8); });
+    el.addEventListener("blur", hide);
+  });
+  var svg = document.querySelector(".scatter");
+  if (!svg) return;
+  var dots = Array.prototype.slice.call(svg.querySelectorAll(".dot")), last = null;
+  svg.addEventListener("pointermove", function (e) {
+    var best = null, near = 28;
+    dots.forEach(function (d) {
+      var r = d.getBoundingClientRect(), dist = Math.hypot(r.left + r.width / 2 - e.clientX, r.top + r.height / 2 - e.clientY);
+      if (dist < near) { near = dist; best = d; }
+    });
+    if (last) last.classList.remove("on");
+    last = best;
+    if (best) { best.classList.add("on"); show(best, e.clientX, e.clientY); } else hide();
+  });
+  svg.addEventListener("pointerleave", function () { if (last) last.classList.remove("on"); hide(); });
+})();
+</script>
+</body>
+</html>

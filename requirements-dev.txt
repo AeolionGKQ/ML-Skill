@@ -1,0 +1,4 @@
+-r m05-ml-modeling/requirements.txt
+pytest>=9,<10
+pytest-xdist>=3,<4
+skills-ref>=0.1.1,<0.2
