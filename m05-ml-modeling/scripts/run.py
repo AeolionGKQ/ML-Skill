@@ -16,9 +16,13 @@ import traceback
 sys.dont_write_bytecode = True
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"  # 子进程同样不在 Skill 目录留缓存
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:  # 以隔离模式（python -I）运行时需要
+    sys.path.insert(0, HERE)
+
 from contract import EXIT_CODES, Stop, invalid  # noqa: E402
 
-SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SKILL_DIR = os.path.dirname(HERE)
 MIN_PYTHON = (3, 12)
 
 

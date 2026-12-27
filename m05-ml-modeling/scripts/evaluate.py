@@ -9,6 +9,7 @@ CLEAR_GAIN = 0.10          # 数值预测：误差至少降低 10% 才算“明�
 CLEAR_GAIN_F1 = 0.05       # 类别预测：宏平均 F1 至少提高 0.05 才算“明显”
 CHANCE_LEVEL = 0.05        # 打乱后也能这么好的概率高于它，就认为可能只是碰巧
 PERMUTATIONS = 2000
+SUSPICIOUS_SCORE = 0.99    # 决定系数或正确率达到它，就提醒核实有没有泄漏答案
 
 VERDICTS = {
     "clear": "明显优于基线",
@@ -135,6 +136,20 @@ def by_group(y_true, y_pred, y_base, labels, task):
                          "baseline_accuracy": float((y_true[m] == y_base[m]).mean())})
     key = (lambda r: -r["mae"]) if task == "regression" else (lambda r: r["accuracy"])
     return sorted(rows, key=key)
+
+
+def too_good(final, ranking, close, confirmed, task):
+    """成绩好得反常，或某列与目标几乎同步时，提醒用户核实这些列在预测时是否已知。"""
+    score = final["r2"] if task == "regression" else final["accuracy"]
+    top = ranking[0]["importance"] if ranking else 0
+    names = [r["feature"] for r in ranking[:3] if top > 0 and r["importance"] >= 0.1 * top]
+    names = list(dict.fromkeys([*close, *(names if score >= SUSPICIOUS_SCORE else [])]))
+    names = [n for n in names if n not in confirmed]
+    if not names:
+        return None
+    why = "成绩好得反常" if score >= SUSPICIOUS_SCORE else "有的列与目标几乎同步变化"
+    return (f"{why}，请核实{'、'.join(f'“{n}”' for n in names)}在预测时是否已经知道。"
+            f"如果是和“{{target}}”同时测得或由它算出的，应加 --exclude 排除后重跑。")
 
 
 def importance(fitted, p, y, seed, repeats=10):

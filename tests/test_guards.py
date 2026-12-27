@@ -160,3 +160,42 @@ def test_size_limits(tmp_path, monkeypatch, save):
     monkeypatch.setattr(guards, "MAX_FILE_MB", 200)
     with pytest.raises(Stop, match="损坏"):
         guards.read_table(fake)
+
+
+# ---------------------------------------------------------------- 真实数据实测后补上的提醒
+
+def test_warns_about_columns_measured_with_the_target(cli, save):
+    """与目标同时测得、但舍入后相关系数不到 0.999 的列。来自钢厂能耗数据中的 CO2。"""
+    df = make_history(repeats=1)
+    df["排放"] = (df["抗拉强度"] / 400).round(1)
+    base = ["train", "--data", save(df), "--target", "抗拉强度", "--id", "样品编号",
+            "--exclude", *others("抗拉强度"), "--models", "ridge", "--jobs", 1]
+    r = cli(*base)
+    assert r.code == 0 and "“排放”" in r["message"] and "--exclude" in r["message"]
+    assert "“排放”" in (r.folder / "report.html").read_text(encoding="utf-8")
+    assert "请核实" not in cli(*base, "--confirm-features", "排放")["message"]
+
+
+@pytest.mark.parametrize("score,close,confirmed,named", [
+    (0.995, [], [], ["甲"]), (0.995, [], ["甲"], []), (0.9, [], [], []), (0.9, ["乙"], [], ["乙"])])
+def test_too_good_names_the_columns(score, close, confirmed, named):
+    import evaluate
+    ranking = [{"feature": "甲", "importance": 10.0}, {"feature": "乙", "importance": 0.1}]
+    for task, final in (("regression", {"r2": score}), ("classification", {"accuracy": score})):
+        text = evaluate.too_good(final, ranking, close, confirmed, task) or ""
+        assert [n for n in ("甲", "乙") if f"“{n}”" in text] == named
+
+
+def test_hints_at_repeated_measurements_of_one_recipe(problem):
+    """同一配方在多个龄期各测一次。来自混凝土数据。"""
+    df = make_history(repeats=1)
+    df = df.loc[df.index.repeat(3)].reset_index(drop=True)
+    df["龄期"] = np.tile([3, 7, 28], len(df) // 3)
+    df["row_id"] = np.arange(len(df))
+    args = ["--target", "抗拉强度", "--exclude", *others("抗拉强度")]
+    alerts = problem(df, *args, "样品编号", "批次").alerts
+    assert len(alerts) == 1 and "“龄期”" in alerts[0] and "--id" in alerts[0]
+    assert not problem(df, *args, "--id", "样品编号").alerts
+    dated = df.assign(日期=np.arange(len(df)))  # 按时间检验时只用过去预测之后，不需要这个提醒
+    assert not problem(dated, *args, "样品编号", "批次", "--time", "日期").alerts
+    assert not problem(make_history(repeats=1), *args, "样品编号").alerts

@@ -65,6 +65,8 @@ def conclusion(f):
     cautions = [f"这个成绩代表{f['validation']['scope']}。"]
     if f["validation"]["exploratory"]:
         cautions.append(f"{'，'.join(f['validation']['reasons'])}，所以只能算探索性结果。")
+    cautions.extend(f["alerts"])
+    key = "".join(cautions)
     if len(f["groups"]) > 1:
         worst = f["groups"][0]
         if f["task"] == "regression":
@@ -83,8 +85,7 @@ def conclusion(f):
     }[c["verdict"]]
     return {"headline": headline, "detail": detail, "usual": usual, "verdict": verdict,
             "advice": ADVICE[c["verdict"]], "cautions": cautions, "next_steps": steps,
-            "text": f"{headline}。{detail}{verdict}选用的算法是{f['algorithm']['label']}。{cautions[0]}"
-                    + (cautions[1] if f["validation"]["exploratory"] else "")}
+            "text": f"{headline}。{detail}{verdict}选用的算法是{f['algorithm']['label']}。{key}"}
 
 
 # ---------------------------------------------------------------- 图形

@@ -19,11 +19,13 @@ MAX_ENTRIES = 1000         # 压缩格式内的文件数上限
 MOSTLY_NUMERIC = 0.8       # 达到这个比例能解析为数值，就视为“数值列里混了文字”
 FEW_INTEGERS = 10          # 整数目标不超过这么多种取值时，要问是数值还是类别
 NEAR_COPY = 0.999          # 与目标的相关系数超过它就要用户确认
+VERY_CLOSE = 0.97          # 超过它不打断，但在结果里提醒
+REPEATED = 0.3             # 有这么多行只差一列不同时，提醒可能是同一样品
 MIN_SAMPLES = 10           # 独立样品少于它就停止
 MIN_PER_CLASS = 5          # 每个类别至少要有的独立样品数
 
 MISSING = {"", "na", "n/a", "nan", "null", "none", "-", "—", "–", "/"}
-BATCH_HINT = re.compile(r"批次|批号|炉号|炉次|batch|\blot\b|heat_?(no|id)", re.I)
+BATCH_HINT = re.compile(r"批次|批号|炉号|炉次|文献|batch|\blot\b|heat_?(no|id)|\bdoi\b", re.I)
 
 
 @dataclass
@@ -45,6 +47,9 @@ class Problem:
     time: np.ndarray = None
     time_name: str = None
     notes: list = field(default_factory=list)
+    close: list = field(default_factory=list)      # 与目标关系很密切、需要提醒的列
+    confirmed: list = field(default_factory=list)  # 用户确认过预测时已知的列
+    alerts: list = field(default_factory=list)     # 会影响成绩可信度的提醒，写进一句话结论
     dropped: list = field(default_factory=list)
     rows_total: int = 0
     rows_without_target: int = 0
@@ -255,8 +260,8 @@ def _useless_columns(X, texts):
 
 
 def _check_leakage(X, y, task, numeric, target, confirmed):
-    """拦截目标的副本。其余可疑列交给用户判断。"""
-    suspicious = []
+    """拦截目标的副本。其余可疑列交给用户判断。返回用户已确认的列，以及只需提醒的列。"""
+    suspicious, close = [], []
     labels = pd.Series(y, index=X.index)
     for name in X.columns:
         both = X[name].notna()
@@ -271,6 +276,8 @@ def _check_leakage(X, y, task, numeric, target, confirmed):
             r = max(abs(x.astype(float).corr(t.astype(float), method=m)) for m in ("pearson", "spearman"))
             if r > NEAR_COPY:
                 suspicious.append((name, "与目标几乎完全同步变化"))
+            elif r > VERY_CLOSE and name not in confirmed:
+                close.append(name)
         else:
             if (as_labels(x) == t).all():
                 raise invalid(f"“{name}”与目标“{target}”完全相同，等于直接告诉模型答案。请加 --exclude {name}。")
@@ -291,7 +298,17 @@ def _check_leakage(X, y, task, numeric, target, confirmed):
                        ["预测时已经知道，可以用", "要等结果出来才知道，或由结果算出来的，不能用"],
                        f"“{n}”{why}", f"可以用则加 --confirm-features {n}，不能用则加 --exclude {n}")
               for n, why in pending])
-    return [n for n, _ in suspicious]
+    return [n for n, _ in suspicious], close
+
+
+def _repeated_except_one(X, units):
+    """找出一列：除它之外，很多样品的其余输入完全相同。例如同一配方在不同龄期各测一次。"""
+    rows = X.assign(_u=units).drop_duplicates("_u").drop(columns="_u")
+    if rows.shape[1] < 3:
+        return None
+    counts = {c: int(rows.duplicated([k for k in rows.columns if k != c], keep=False).sum()) for c in rows.columns}
+    name = max(counts, key=counts.get)
+    return (name, counts[name]) if counts[name] >= REPEATED * len(rows) else None
 
 
 def _merge_groups(units, groups):
@@ -353,7 +370,7 @@ def build_problem(args):
     reserved = set(roles.values()) | set(args.exclude) | {"row_id"}
     columns = [c for c in df.columns if c not in reserved]
     X, numeric, texts = _type_columns(df, columns, set(args.categorical))
-    confirmed = _check_leakage(X, y, task, numeric, args.target, set(args.confirm_features))
+    confirmed, close = _check_leakage(X, y, task, numeric, args.target, set(args.confirm_features))
     if confirmed:
         notes.append(f"{'、'.join(confirmed)}与目标关系异常密切，用户已确认可以使用。")
 
@@ -404,7 +421,7 @@ def build_problem(args):
         X=X.reset_index(drop=True), y=y, task=task, target=args.target, unit=args.unit,
         row_id=as_labels(df["row_id"].where(df["row_id"].notna(), pd.Series(df.index, index=df.index))).to_numpy(),
         units=units, sample_labels=sample_labels.to_numpy(), numeric=numeric, categorical=texts,
-        notes=notes, dropped=[{"column": k, "reason": v} for k, v in dropped.items()],
+        notes=notes, close=close, confirmed=list(args.confirm_features), dropped=[{"column": k, "reason": v} for k, v in dropped.items()],
         rows_total=total, rows_without_target=lost)
 
     if args.group:
@@ -415,6 +432,11 @@ def build_problem(args):
         problem.groups, problem.group_labels, problem.group_name = merged, group.to_numpy(), args.group
     if args.time:
         problem.time, problem.time_name = _parse_time(df[args.time], args.time), args.time
+    if not args.group and not args.time and not args.id:
+        found = _repeated_except_one(problem.X, units)
+        if found:
+            problem.alerts.append(f"有 {found[1]} 个样品除了“{found[0]}”，其他输入都与别的样品相同，可能是同一样品测了多次。"
+                                  "如果是，应给每个样品编号并加 --id 重跑，否则成绩会偏好。")
     if not args.group and not args.time:
         hints = [c for c in df.columns if BATCH_HINT.search(c) and c != args.target and df[c].nunique() > 1]
         if hints:

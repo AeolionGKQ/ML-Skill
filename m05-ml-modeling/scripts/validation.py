@@ -7,9 +7,9 @@ from sklearn.model_selection import GroupKFold, StratifiedGroupKFold, TimeSeries
 from contract import ask, invalid, question
 
 # ---- 默认阈值 ----
-HOLDOUT_GROUPS = 10        # 分组达到这个数，单独留出一部分做最终检验
+HOLDOUT_GROUPS = 200       # 分组达到这个数，单独留出一部分做最终检验。实测 191 组时单次留出的成绩仍会波动 10%
 NESTED_GROUPS = 4          # 达到这个数用嵌套交叉验证，再少就只能算探索性
-HOLDOUT_SAMPLES = 100      # 没有分组时，独立样品达到这个数才单独留出
+HOLDOUT_SAMPLES = 1000     # 没有分组时，独立样品达到这个数才单独留出
 EXPLORATORY_SAMPLES = 20   # 独立样品少于它，结果标为探索性
 MIN_TIMES = 5              # 按时间检验至少需要的不同时间点
 

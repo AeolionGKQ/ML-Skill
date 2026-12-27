@@ -314,7 +314,7 @@ def _train(args, p, y, algorithms, plan, folder, prep, run_id):
     facts = {
         "run_id": run_id, "task": p.task, "target": p.target, "unit": p.unit,
         "rows": len(y), "rows_total": p.rows_total, "rows_without_target": p.rows_without_target,
-        "samples": p.n_samples, "features": list(p.X.columns), "dropped": p.dropped, "notes": p.notes,
+        "samples": p.n_samples, "features": list(p.X.columns), "dropped": p.dropped, "notes": p.notes, "alerts": p.alerts,
         "validation": {"kind": plan.kind, "title": plan.title, "scope": plan.scope, "exploratory": plan.exploratory,
                        "reasons": plan.reasons, "inner_missing": plan.inner is None,
                        "tested_rows": int(tested.sum()),
@@ -331,6 +331,9 @@ def _train(args, p, y, algorithms, plan, folder, prep, run_id):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         facts["importance"] = evaluate.importance(fitted, p, y, args.seed)
+    warning = evaluate.too_good(facts["final"], facts["importance"], p.close, p.confirmed, p.task)
+    if warning:
+        p.alerts.insert(0, warning.format(target=p.target))
 
     evaluation = pd.DataFrame({"row_id": p.row_id[tested], "sample": p.sample_labels[tested]})
     if p.groups is not None:
@@ -366,7 +369,7 @@ def _train(args, p, y, algorithms, plan, folder, prep, run_id):
         warnings.simplefilter("ignore")
         final_model = models.build(name, p, params, args.seed).fit(p.X, y)
     file = folder / "model" / "pipeline.joblib"
-    joblib.dump(final_model, file)
+    joblib.dump(final_model, file, compress=3)  # 大数据上的随机森林不压缩会有几百 MB
     if not np.array_equal(joblib.load(file).predict(p.X), final_model.predict(p.X)):
         raise RuntimeError("模型保存后重新加载，预测结果不一致")
     packages = versions()
@@ -398,6 +401,6 @@ def _train(args, p, y, algorithms, plan, folder, prep, run_id):
         "finished": finished,
         "unfinished": [{"algorithm": e["label"], "status": e["status"], "reason": e["note"]}
                        for e in board if e["status"] != "完成"],
-        "dropped_columns": p.dropped, "notes": p.notes,
+        "dropped_columns": p.dropped, "notes": p.alerts + p.notes,
         "report": str(folder / "report.html"), "model": str(folder / "model"),
     }

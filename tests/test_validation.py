@@ -25,14 +25,13 @@ GROUP = ["--group", "批次"]
 
 
 @pytest.mark.parametrize("batches,per,args,kind,exploratory,outer", [
-    (12, 10, GROUP, "holdout", False, 1),
-    (10, 10, GROUP, "holdout", False, 1),
-    (9, 10, GROUP, "nested", False, 5),
+    (200, 4, GROUP, "holdout", False, 1),
+    (199, 4, GROUP, "nested", False, 5),
     (4, 10, GROUP, "nested", False, 4),
     (3, 10, GROUP, "exploratory", True, 3),
     (2, 10, GROUP, "exploratory", True, 2),
-    (10, 10, [], "holdout", False, 1),
-    (9, 11, [], "nested", False, 5),
+    (50, 20, [], "holdout", False, 1),
+    (27, 37, [], "nested", False, 5),
     (2, 10, [], "nested", False, 5),
     (1, 19, [], "nested", True, 5),
     (1, 10, [], "nested", True, 5),
@@ -74,7 +73,7 @@ def test_a4_time_needs_enough_points(problem):
 
 
 @pytest.mark.parametrize("target", ["抗拉强度", "性能等级"])
-@pytest.mark.parametrize("batches", [3, 8, 14])
+@pytest.mark.parametrize("batches", [3, 8, 205])
 @pytest.mark.parametrize("group", [GROUP, []])
 def test_a5_nothing_shared_between_sides(problem, target, batches, group):
     df = make_history(batches, seed=3)
