@@ -27,12 +27,10 @@ MAX_CATEGORIES = 30        # 类别列最多单独编码这么多种取值，其
 
 @dataclass(frozen=True)
 class Algorithm:
-    """params[default] 是数据太少、不调参时使用的参数。"""
     name: str
     label: str
     plain: str             # 给新手看的一句话说明
     params: tuple
-    default: int = 0
 
 
 def _grid(**choices):
@@ -42,43 +40,45 @@ def _grid(**choices):
     return tuple(combos)
 
 
-# 顺序即复杂程度。表现接近时选靠前的。
+# 没有指定算法时比较的几种。其余的由用户按名称指定。
+DEFAULT = {"regression": ("svm", "random_forest", "gpr"), "classification": ("svm", "random_forest")}
+
 REGRESSION = [
     Algorithm("ridge", "岭回归", "假设每个因素按固定比例影响结果，最简单也最好解释",
-              _grid(alpha=(0.01, 0.1, 1.0, 10.0, 100.0)), 2),
+              _grid(alpha=(0.01, 0.1, 1.0, 10.0, 100.0))),
     Algorithm("pls", "偏最小二乘", "先把相关的因素归纳成几个综合指标，再做预测",
-              _grid(n_components=(1, 2, 3, 5, 8)), 1),
+              _grid(n_components=(1, 2, 3, 5, 8))),
     Algorithm("tree", "决策树", "像流程图一样逐步判断，容易看懂，但不够稳定",
-              _grid(max_depth=(2, 3, 5, None), min_samples_leaf=(2, 5)), 3),
+              _grid(max_depth=(2, 3, 5, None), min_samples_leaf=(2, 5))),
     Algorithm("knn", "K 近邻", "找出最相似的几个旧样品，取它们的平均",
-              _grid(n_neighbors=(3, 5, 9, 15), weights=("uniform", "distance")), 3),
-    Algorithm("svm", "支持向量机", "能拟合弯曲的关系，适合中小规模数据",
-              _grid(C=(1.0, 10.0, 100.0), gamma=("scale", 0.02)), 2),
+              _grid(n_neighbors=(3, 5, 9, 15), weights=("uniform", "distance"))),
+    Algorithm("svm", "SVM", "支持向量机，能拟合弯曲的关系，适合中小规模数据",
+              _grid(C=(1.0, 10.0, 100.0), gamma=("scale", 0.02))),
     Algorithm("random_forest", "随机森林", "让很多棵决策树投票，稳定，不容易受个别数据影响",
-              _grid(min_samples_leaf=(1, 3), max_features=(0.4, 1.0)), 0),
+              _grid(min_samples_leaf=(1, 3), max_features=(0.4, 1.0))),
     Algorithm("gbdt", "梯度提升树", "一棵接一棵地修正前面的误差，常常比较准",
-              _grid(max_depth=(2, 3), learning_rate=(0.03, 0.1)), 1),
+              _grid(max_depth=(2, 3), learning_rate=(0.03, 0.1))),
     Algorithm("gpr", "高斯过程", "适合样本少、实验贵的情况",
-              _grid(kernel=("matern", "rbf")), 0),
+              _grid(kernel=("matern", "rbf"))),
     Algorithm("mlp", "多层感知机", "小型神经网络，数据多时才容易发挥作用",
-              _grid(hidden_layer_sizes=((16,), (64, 32)), alpha=(0.01, 1.0)), 1),
+              _grid(hidden_layer_sizes=((16,), (64, 32)), alpha=(0.01, 1.0))),
 ]
 
 CLASSIFICATION = [
     Algorithm("logistic", "逻辑回归", "给每个因素打分再相加，最简单也最好解释",
-              _grid(alpha=(0.1, 1.0, 10.0, 100.0), class_weight=(None, "balanced")), 2),
+              _grid(alpha=(0.1, 1.0, 10.0, 100.0), class_weight=(None, "balanced"))),
     Algorithm("tree", "决策树", "像流程图一样逐步判断，容易看懂，但不够稳定",
-              _grid(max_depth=(2, 3, 5, None), class_weight=(None, "balanced")), 2),
+              _grid(max_depth=(2, 3, 5, None), class_weight=(None, "balanced"))),
     Algorithm("knn", "K 近邻", "找出最相似的几个旧样品，看它们多数属于哪一类",
-              _grid(n_neighbors=(3, 5, 9, 15), weights=("uniform", "distance")), 3),
-    Algorithm("svm", "支持向量机", "能画出弯曲的分界线，适合中小规模数据",
-              _grid(C=(1.0, 10.0, 100.0), class_weight=(None, "balanced")), 0),
+              _grid(n_neighbors=(3, 5, 9, 15), weights=("uniform", "distance"))),
+    Algorithm("svm", "SVM", "支持向量机，能画出弯曲的分界线，适合中小规模数据",
+              _grid(C=(1.0, 10.0, 100.0), class_weight=(None, "balanced"))),
     Algorithm("random_forest", "随机森林", "让很多棵决策树投票，稳定，不容易受个别数据影响",
-              _grid(min_samples_leaf=(1, 3), class_weight=(None, "balanced")), 0),
+              _grid(min_samples_leaf=(1, 3), class_weight=(None, "balanced"))),
     Algorithm("gbdt", "梯度提升树", "一棵接一棵地修正前面的误差，常常比较准",
-              _grid(max_depth=(2, 3), learning_rate=(0.03, 0.1)), 1),
+              _grid(max_depth=(2, 3), learning_rate=(0.03, 0.1))),
     Algorithm("mlp", "多层感知机", "小型神经网络，数据多时才容易发挥作用",
-              _grid(hidden_layer_sizes=((16,), (64, 32)), alpha=(0.01, 1.0)), 1),
+              _grid(hidden_layer_sizes=((16,), (64, 32)), alpha=(0.01, 1.0))),
 ]
 
 BASELINE = Algorithm("baseline", "基线", "不用任何算法，直接猜中位数或最常见的类别", ({},))
@@ -88,6 +88,7 @@ ALIASES = {
     "ridge": "ridge", "logisticregression": "logistic", "plsregression": "pls",
     "gaussianprocessregressor": "gpr", "randomforest": "random_forest", "rf": "random_forest",
     "gradientboosting": "gbdt", "decisiontree": "tree", "kneighbors": "knn", "svr": "svm", "svc": "svm",
+    "支持向量机": "svm",
 }
 
 
@@ -116,6 +117,8 @@ def choose(task, wanted):
     names = [n for item in wanted for n in item.split(",") if n.strip()]
     pool = available(task)
     if not names or [n.lower() for n in names] == ["auto"]:
+        return [a for a in pool if a.name in DEFAULT[task]], []
+    if [n.lower() for n in names] == ["all"]:
         return list(pool), []
     names = list(dict.fromkeys(_resolve(n) for n in names if n.lower() != "auto"))
     chosen = [a for a in pool if a.name in names]
@@ -204,5 +207,11 @@ def describe_params(params):
     return "，".join(f"{k}={v}" for k, v in params.items()) or "无"
 
 
-def as_target(y, task):
-    return np.asarray(y, dtype=float) if task == "regression" else np.asarray(y, dtype=object).astype(str)
+def at_edge(algo, params):
+    """选中的参数落在可选范围的边上时，成绩可能还没到头。只看至少有 3 个数值可选的参数。"""
+    found = []
+    for key, value in params.items():
+        choices = {p[key] for p in algo.params}
+        if all(isinstance(v, (int, float)) for v in choices) and len(choices) >= 3 and value in (min(choices), max(choices)):
+            found.append(f"{key}={value}")
+    return found

@@ -1,174 +1,72 @@
-"""按数据情况自动决定怎么检验。最终成绩只来自没有参与选算法的数据。"""
-from dataclasses import dataclass, field
-
+"""train 内的交叉验证，用来调参和选模型。test 由 agent 事先划好，这里完全不涉及。"""
 import numpy as np
 from sklearn.model_selection import GroupKFold, StratifiedGroupKFold, TimeSeriesSplit
 
 from contract import ask, invalid, question
 
-# ---- 默认阈值 ----
-HOLDOUT_GROUPS = 200       # 分组达到这个数，单独留出一部分做最终检验。实测 191 组时单次留出的成绩仍会波动 10%
-NESTED_GROUPS = 4          # 达到这个数用嵌套交叉验证，再少就只能算探索性
-HOLDOUT_SAMPLES = 1000     # 没有分组时，独立样品达到这个数才单独留出
-EXPLORATORY_SAMPLES = 20   # 独立样品少于它，结果标为探索性
-MIN_TIMES = 5              # 按时间检验至少需要的不同时间点
+FOLDS = 5
+MIN_TIMES = 5              # 按时间验证至少需要的不同时间点
+FEW_BLOCKS = 20            # test 中的独立分组或样品少于它，结果只能算探索性
 
 
-@dataclass
-class Plan:
-    """outer 用来算最终成绩，inner 与 outer 一一对应，用来选算法。
-
-    final 是用全部数据选定最终算法时的折。留出检验没有这一步，直接沿用 inner[0]。
-    探索性检验没有 inner，选算法和算成绩用的是同一批折，所以不能当作独立成绩。
-    """
-    kind: str
-    outer: list
-    inner: list = None
-    final: list = None
-    exploratory: bool = False
-    title: str = ""
-    scope: str = ""
-    reasons: list = field(default_factory=list)
-
-
-def _folds(codes, y, task, n_splits, seed):
-    """按编码分折，同一编码不拆开。类别预测尽量保持各类比例。"""
-    placeholder = np.zeros(len(codes))
-    if task == "classification":
-        splitter = StratifiedGroupKFold(n_splits, shuffle=True, random_state=seed)
-        return list(splitter.split(placeholder, y, codes))
-    splitter = GroupKFold(n_splits, shuffle=True, random_state=seed)
-    return list(splitter.split(placeholder, groups=codes))
-
-
-def _within(index, folds):
-    """把子集内的行号换回整张表的行号。"""
-    return [(index[a], index[b]) for a, b in folds]
-
-
-def _usable(folds, y, task):
-    """训练部分至少要有两个类别，否则分类算法无法训练。"""
-    if task == "regression":
-        return folds
-    return [(a, b) for a, b in folds if len(np.unique(y[a])) >= 2]
-
-
-def _check(plan, p):
-    """划分后逐折核对：样品和受保护分组都不能同时出现在两侧。"""
-    sets = [plan.outer, *(plan.inner or []), plan.final or []]
-    for folds in sets:
-        for a, b in folds:
-            if np.intersect1d(p.units[a], p.units[b]).size:
-                raise AssertionError("划分有误：同一样品同时出现在训练和检验两侧")
-            if plan.kind != "time" and p.groups is not None and np.intersect1d(p.groups[a], p.groups[b]).size:
-                raise AssertionError("划分有误：同一分组同时出现在训练和检验两侧")
+def train_folds(p, seed):
+    """p 只含 train 的行。返回 [(训练行, 验证行)]，同一分组或样品不会拆开。"""
+    folds = _by_time(p) if p.time is not None else _by_block(p, seed)
+    for a, b in folds:
+        if np.intersect1d(p.blocks[a], p.blocks[b]).size:
+            raise AssertionError("划分有误：同一分组或样品同时出现在训练和验证两侧")
     if p.task == "classification":
-        broken = any(len(np.unique(p.y[a])) < 2 for a, _ in plan.outer)
-        thin = any(len(folds) < 2 for folds in sets[1:-1]) or (plan.final is not None and len(plan.final) < 2)
-        if broken or thin:
-            raise ask("按现在的方式划分后，有的训练数据只剩一个类别，无法训练。",
-                      question("class_coverage", "各类别集中在少数批次或时间段里，没法可靠检验。怎么处理？",
-                               ["补充数据，让每个类别分布在更多批次中", "改为只检验同类样品"],
+        folds = [(a, b) for a, b in folds if len(np.unique(p.y[a])) >= 2]
+        if len(folds) < 2:
+            raise ask("train 中的类别分布太集中，分折后有的训练数据只剩一个类别，无法调参。",
+                      question("class_coverage", f"各类别集中在少数“{p.group_name or '时间段'}”里，没法可靠地选模型。怎么处理？",
+                               ["补充数据，让每个类别分布得更广", "改为只检验同类样品"],
                                "模型必须同时见过不同类别才能学会区分",
-                               "改为只检验同类样品时，去掉 --group 或 --time"))
-    return plan
+                               "改为只检验同类样品时，去掉 --group 或 --time，重新划分后再训练"))
+    return folds
 
 
-def make_plan(p, seed):
-    few = p.n_samples < EXPLORATORY_SAMPLES
-    if p.time is not None:
-        plan = _by_time(p)
-    elif p.groups is not None:
-        plan = _by_group(p, seed)
-    else:
-        plan = _by_sample(p, seed)
-    if few:
-        plan.exploratory = True
-        plan.reasons.append(f"独立样品只有 {p.n_samples} 个")
-    return _check(plan, p)
-
-
-def _nested(codes, p, seed, k_outer, k_inner):
-    outer = _folds(codes, p.y, p.task, k_outer, seed)
-    inner = [_usable(_within(a, _folds(codes[a], p.y[a], p.task, k_inner, seed)), p.y, p.task) for a, _ in outer]
-    final = _usable(_folds(codes, p.y, p.task, k_outer, seed + 1), p.y, p.task)
-    return dict(kind="nested", outer=outer, inner=inner, final=final)
-
-
-def _holdout(codes, p, seed):
-    dev, test = _folds(codes, p.y, p.task, 5, seed)[0]
-    folds = _within(dev, _folds(codes[dev], p.y[dev], p.task, 5, seed))
-    return dict(kind="holdout", outer=[(dev, test)], inner=[_usable(folds, p.y, p.task)])
-
-
-def _by_group(p, seed):
-    name, n = p.group_name, len(np.unique(p.groups))
-    scope = f"换一个没见过的“{name}”时的表现"
-    if n == 1:
-        raise ask(
-            f"“{name}”实际上只有一组，无法检验换一组后准不准。",
-            question("single_group", f"数据只覆盖一个“{name}”。先只看同类样品的预测效果，还是等补充其他“{name}”的数据？",
-                     ["先看同类样品的效果", "先补充数据"],
-                     f"只有一个“{name}”，看不出换一个之后会差多少",
-                     "先看同类样品的效果时，去掉 --group 重跑"))
+def _by_block(p, seed):
+    k = min(FOLDS, p.n_blocks)
+    if k < 2:
+        raise invalid(f"train 中只有 {p.n_blocks} 个“{p.block_name}”，没法在 train 内验证。请重新划分或补充数据。")
+    empty = np.zeros(len(p.y))
     if p.task == "classification":
-        spread = {c: len(np.unique(p.groups[p.y == c])) for c in np.unique(p.y)}
-        single = [str(c) for c, k in spread.items() if k < 2]
-        if single:
-            raise ask(
-                f"类别“{'、'.join(single)}”只出现在一个“{name}”里，无法检验换一组后能不能认出它。",
-                question("class_in_one_group", f"“{'、'.join(single)}”只出现在一个“{name}”里。怎么处理？",
-                         ["先看同类样品的效果", "先补充数据"],
-                         "把这一组留出来检验时，训练数据里就没有这个类别了",
-                         "先看同类样品的效果时，去掉 --group 重跑"))
-    if n < NESTED_GROUPS:
-        folds = _folds(p.groups, p.y, p.task, n, seed)
-        return Plan(kind="exploratory", outer=folds, final=folds, exploratory=True,
-                    title=f"逐个留出“{name}”（共 {n} 组）", scope=scope, reasons=[f"“{name}”只有 {n} 组"])
-    if n < HOLDOUT_GROUPS:
-        return Plan(**_nested(p.groups, p, seed, 5 if n >= 5 else n, 3), scope=scope,
-                    title=f"嵌套分组交叉验证（{n} 个“{name}”轮流用于检验）")
-    parts = _holdout(p.groups, p, seed)
-    k = len(np.unique(p.groups[parts["outer"][0][1]]))
-    return Plan(**parts, scope=scope, title=f"留出 {k} 个“{name}”做最终检验，其余 {n - k} 个用于选算法")
-
-
-def _by_sample(p, seed):
-    n = p.n_samples
-    scope = "与现有数据同类的样品，不代表换批次或换材料后的表现"
-    if n < HOLDOUT_SAMPLES:
-        return Plan(**_nested(p.units, p, seed, 5, 3), scope=scope,
-                    title=f"嵌套交叉验证（{n} 个样品轮流用于检验）")
-    parts = _holdout(p.units, p, seed)
-    k = len(np.unique(p.units[parts["outer"][0][1]]))
-    return Plan(**parts, scope=scope, title=f"随机留出 {k} 个样品做最终检验，其余 {n - k} 个用于选算法")
+        return list(StratifiedGroupKFold(k, shuffle=True, random_state=seed).split(empty, p.y, p.blocks))
+    return list(GroupKFold(k, shuffle=True, random_state=seed).split(empty, groups=p.blocks))
 
 
 def _by_time(p):
-    """最后约 20% 做最终检验，其余按时间向前验证。"""
+    """总是用较早的数据训练，用紧接着的一段验证。跨越分界的分组只留在验证侧。"""
     times = np.unique(p.time)
     if len(times) < MIN_TIMES:
-        raise invalid(f"“{p.time_name}”只有 {len(times)} 个不同的时间点，至少需要 {MIN_TIMES} 个才能按时间检验。")
-    later = np.array([(p.time >= t).mean() for t in times])
-    cut = times[max(3, int(np.argmin(np.abs(later - 0.2))))]
-    dev, test = _split_time(p, np.arange(len(p.y)), cut)
-    dev_times = np.unique(p.time[dev])
-    k = min(5, len(dev_times) - 1)
+        raise invalid(f"train 中的“{p.time_name}”只有 {len(times)} 个不同的时间点，至少需要 {MIN_TIMES} 个。")
     folds = []
-    for a, b in TimeSeriesSplit(k).split(dev_times):
-        inside = dev[p.time[dev] <= dev_times[b[-1]]]
-        folds.append(_split_time(p, inside, dev_times[b[0]]))
-    folds = [(a, b) for a, b in folds if len(a) >= 5 and len(b)]
-    folds = _usable(folds, p.y, p.task)
+    for a, b in TimeSeriesSplit(min(FOLDS, len(times) - 1)).split(times):
+        late = np.flatnonzero((p.time >= times[b[0]]) & (p.time <= times[b[-1]]))
+        early = np.flatnonzero(p.time < times[b[0]])
+        early = early[~np.isin(p.blocks[early], p.blocks[late])]
+        if len(early) >= 5:
+            folds.append((early, late))
     if len(folds) < 2:
-        raise invalid(f"按“{p.time_name}”划分后，早期数据太少，无法可靠地选算法。建议补充更早的数据。")
-    return Plan(kind="time", outer=[(dev, test)], inner=[folds],
-                title=f"用较早的数据训练，最后 {len(test)} 行做最终检验", scope="用过去的数据预测之后的样品时的表现")
+        raise invalid(f"按“{p.time_name}”看，train 中较早的数据太少，无法可靠地选模型。建议补充更早的数据。")
+    return folds
 
 
-def _split_time(p, index, cut):
-    """时间上跨越分界的样品只留在检验侧，训练侧去掉。"""
-    late = p.time[index] >= cut
-    test = index[late]
-    train = index[~late]
-    return train[~np.isin(p.units[train], p.units[test])], test
+def describe(p):
+    """划分情况和成绩的适用范围，写进报告。"""
+    a, b = p.part(~p.test), p.part(p.test)
+    name = p.block_name
+    if p.time is not None:
+        goal, scope = "以后的样品", "用过去的数据预测之后的样品时的表现"
+    elif p.group_name:
+        goal, scope = f"新{p.group_name}", f"换一个没见过的“{p.group_name}”时的表现"
+    else:
+        goal, scope = "同类的新样品", "与现有数据同类的样品，不代表换批次或换材料后的表现"
+    sides = {}
+    for key, q in (("train", a), ("test", b)):
+        sides[key] = {"rows": len(q.y), "blocks": q.n_blocks}
+        if p.task == "regression":
+            sides[key].update(low=float(q.y.min()), median=float(np.median(q.y)), high=float(q.y.max()))
+    return {**sides, "block_name": name, "by_time": p.time is not None, "goal": goal, "scope": scope,
+            "exploratory": b.n_blocks < FEW_BLOCKS}

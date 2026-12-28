@@ -1,4 +1,6 @@
-"""指标、与基线的比较、分组误差和重要因素。"""
+"""在 test 上比较各个模型：指标、差距范围、高值样品、容易失准的样品和重要因素。"""
+import re
+
 import numpy as np
 from sklearn.inspection import permutation_importance
 from sklearn.metrics import (accuracy_score, confusion_matrix, f1_score, mean_absolute_error,
@@ -10,13 +12,19 @@ CLEAR_GAIN_F1 = 0.05       # 类别预测：宏平均 F1 至少提高 0.05 才�
 CHANCE_LEVEL = 0.05        # 打乱后也能这么好的概率高于它，就认为可能只是碰巧
 PERMUTATIONS = 2000
 SUSPICIOUS_SCORE = 0.99    # 决定系数或正确率达到它，就提醒核实有没有泄漏答案
+DRAWS = 2000               # 估计差距范围时重复抽样的次数
+TIME_BLOCKS = 20           # 按时间划分时，把 test 切成这么多段来抽样，相邻数据往往相似
+HIGH_SHARE = 0.75          # 没有指定界线时，train 目标值从低到高排到这里以上算高
+HIGH_BLOCKS = 10           # 高值样品至少要有这么多个分组，才判断是否系统性低估
+HIGH_BIAS = 0.25           # 偏差至少达到平均误差的这个比例，才值得称为系统性
+WEAK_ROWS, WEAK_BLOCKS = 10, 5   # 某类样品至少要有这么多记录和分组，才单独比较
+WEAK_RATIO = 1.25          # 误差比整体高 25% 以上才算容易失准
+MOSTLY_ZERO = 0.2          # 有这么多 0 的列，按“有没有”来分类，如元素含量
 
-VERDICTS = {
-    "clear": "明显优于基线",
-    "slight": "略优于基线",
-    "none": "没有证据表明有用",
-    "exploratory": "探索性结果，数据太少，还不能下结论",
-}
+VERDICTS = {"clear": "明显优于基线", "slight": "略优于基线", "none": "没有证据表明有用"}
+ELEMENT = re.compile(r"^(H|He|Li|Be|B|C|N|O|F|Ne|Na|Mg|Al|Si|P|S|Cl|Ar|K|Ca|Sc|Ti|V|Cr|Mn|Fe|Co|Ni|Cu|Zn|Ga|Ge|As|Se|Br|Rb|Sr|Y|"
+                     r"Zr|Nb|Mo|Tc|Ru|Rh|Pd|Ag|Cd|In|Sn|Sb|Te|Cs|Ba|La|Ce|Pr|Nd|Sm|Eu|Gd|Tb|Dy|Ho|Er|Tm|Yb|Lu|Hf|Ta|W|Re|Os|Ir|Pt|"
+                     r"Au|Hg|Tl|Pb|Bi|Th|U)$")
 
 
 def loss(y_true, y_pred, task):
@@ -85,8 +93,8 @@ def _shuffled_scores(y_true, y_pred, units, task, seed):
     return scores
 
 
-def compare(y_true, y_pred, y_base, units, blocks, task, exploratory, seed):
-    """与基线比较并给出判断。
+def versus_baseline(y_true, y_pred, y_base, units, blocks, task, seed):
+    """某个模型是否真的比基线好。
 
     类别预测只和“总猜最常见的类别”比并不公平：随机乱猜的宏平均 F1 也常常高过它。
     所以同时和打乱后的平均分比较，取两者中更高的作为门槛。
@@ -94,7 +102,6 @@ def compare(y_true, y_pred, y_base, units, blocks, task, exploratory, seed):
     model, base = loss(y_true, y_pred, task), loss(y_true, y_base, task)
     shuffled = _shuffled_scores(y_true, y_pred, units, task, seed)
     chance = float((1 + (shuffled <= model + 1e-12).sum()) / (1 + PERMUTATIONS))
-
     if task == "regression":
         better, worse = np.abs(y_true - y_pred), np.abs(y_true - y_base)
         gain = (base - model) / base if base > 0 else 0.0
@@ -104,13 +111,10 @@ def compare(y_true, y_pred, y_base, units, blocks, task, exploratory, seed):
         gain = min(base, float(shuffled.mean())) - model
         enough = gain >= CLEAR_GAIN_F1
 
-    # 多数检验组（没有分组时看样品）是否都比基线好
+    # 多数分组（没有分组时看样品）是否都比基线好
     a, b = _per_unit(better, blocks), _per_unit(worse, blocks)
     wins, losses = int((a < b - 1e-12).sum()), int((a > b + 1e-12).sum())
-
-    if exploratory:
-        verdict = "exploratory"
-    elif gain <= 0 or chance > CHANCE_LEVEL:
+    if gain <= 0 or chance > CHANCE_LEVEL:
         verdict = "none"
     elif enough and wins > losses:
         verdict = "clear"
@@ -120,23 +124,160 @@ def compare(y_true, y_pred, y_base, units, blocks, task, exploratory, seed):
             "chance_probability": chance, "blocks_better": wins, "blocks_worse": losses, "blocks_total": len(a)}
 
 
-def by_group(y_true, y_pred, y_base, labels, task):
-    """每个分组的误差，最差的排在前面。"""
-    rows = []
-    for g in dict.fromkeys(labels):
-        m = labels == g
-        if task == "regression":
-            rows.append({"group": str(g), "rows": int(m.sum()),
-                         "mae": float(np.abs(y_true[m] - y_pred[m]).mean()),
-                         "baseline_mae": float(np.abs(y_true[m] - y_base[m]).mean()),
-                         "bias": float((y_pred[m] - y_true[m]).mean())})
-        else:
-            rows.append({"group": str(g), "rows": int(m.sum()),
-                         "accuracy": float((y_true[m] == y_pred[m]).mean()),
-                         "baseline_accuracy": float((y_true[m] == y_base[m]).mean())})
-    key = (lambda r: -r["mae"]) if task == "regression" else (lambda r: r["accuracy"])
-    return sorted(rows, key=key)
+# ---------------------------------------------------------------- 差距的范围
 
+class Resampler:
+    """按分组重复抽样，估计“换一批样品，这个数会怎么变”。每次抽到的分组对所有模型都相同，可以直接相减。"""
+
+    def __init__(self, blocks, seed, time=None):
+        if time is not None:
+            order = np.argsort(time, kind="stable")
+            blocks = np.empty(len(time), dtype=int)
+            for i, rows in enumerate(np.array_split(order, min(TIME_BLOCKS, len(order)))):
+                blocks[rows] = i
+        self.codes = np.unique(blocks, return_inverse=True)[1]
+        self.k, self.seed = int(self.codes.max()) + 1, seed
+
+    def _draw(self, table):
+        rng, share = np.random.default_rng(self.seed), np.full(self.k, 1 / self.k)
+        return np.vstack([rng.multinomial(self.k, share, 200) @ table for _ in range(DRAWS // 200)])
+
+    def mean(self, values, mask=None):
+        """平均值的抽样结果。mask 只取一部分行时，个别抽样可能一行都没有，记为缺失。"""
+        weight = np.ones(len(values)) if mask is None else mask.astype(float)
+        drawn = self._draw(np.column_stack([np.bincount(self.codes, values * weight, self.k),
+                                            np.bincount(self.codes, weight, self.k)]))
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return drawn[:, 0] / drawn[:, 1]
+
+    def loss(self, y_true, y_pred, task):
+        if task == "regression":
+            return self.mean(np.abs(y_true - y_pred))
+        labels, coded = np.unique(np.concatenate([y_true, y_pred]), return_inverse=True)
+        c, cell = len(labels), coded[:len(y_true)] * len(labels) + coded[len(y_true):]
+        table = np.bincount(self.codes * c * c + cell, minlength=self.k * c * c).reshape(self.k, c * c)
+        drawn = self._draw(table).reshape(DRAWS, c, c)
+        total = drawn.sum(1) + drawn.sum(2)
+        hit = 2 * np.diagonal(drawn, axis1=1, axis2=2)
+        with np.errstate(invalid="ignore"):
+            f1 = np.where(total > 0, hit / total, np.nan)
+        return 1 - np.nanmean(f1, axis=1)
+
+
+def span(drawn):
+    return [float(v) for v in np.nanpercentile(drawn, [2.5, 97.5])]
+
+
+def judge(losses, drawn, recommended, useful, exploratory):
+    """根据 test 的结果决定首页怎么说。推荐模型在看 test 之前就已定下，这里只核对，不改选。
+
+    差距为正，表示推荐模型的误差更小。
+    """
+    rivals = {}
+    for name in losses:
+        if name != recommended:
+            low, high = span(drawn[name] - drawn[recommended])
+            rivals[name] = {"gap": float(losses[name] - losses[recommended]), "low": low, "high": high}
+    tied = [n for n, r in rivals.items() if r["low"] <= 0 <= r["high"]]
+    behind = [n for n, r in rivals.items() if r["low"] > 0]
+    ahead = [n for n, r in rivals.items() if r["high"] < 0]
+    if exploratory:
+        kind = "exploratory"
+    elif ahead:
+        kind = "conflict"
+    elif not useful:
+        kind = "unusable"
+    elif not rivals:
+        kind = "single"
+    else:
+        kind = "tie" if tied else "clear"
+    # 与推荐模型最接近的对手，也就是“第二名”
+    runner = min(rivals, key=lambda n: rivals[n]["gap"], default=None)
+    return {"kind": kind, "rivals": rivals, "tied": tied, "behind": behind, "ahead": ahead, "runner": runner,
+            "resolution": (rivals[runner]["high"] - rivals[runner]["low"]) / 2 if runner else None}
+
+
+# ---------------------------------------------------------------- 高值样品
+
+def high_values(y, predictions, blocks, threshold, resampler):
+    """实测高的样品有没有被低估，以及预测高的样品可不可信。"""
+    high = y >= threshold
+    count = {"threshold": float(threshold), "rows": int(high.sum()), "blocks": len(np.unique(blocks[high]))}
+    models = {}
+    for name, pred in predictions.items():
+        error, claimed = pred - y, pred >= threshold
+        row = {"bias": None, "low": None, "high": None, "under": None, "state": "few",
+               "rest_bias": float(error[~high].mean()) if (~high).any() else None,
+               "found": float(claimed[high].mean()) if high.any() else None,
+               "claimed_rows": int(claimed.sum()),
+               "claimed_bias": float(error[claimed].mean()) if claimed.any() else None,
+               "claimed_right": float(high[claimed].mean()) if claimed.any() else None}
+        if high.any():
+            low, top = span(resampler.mean(error, high))
+            row.update(bias=float(error[high].mean()), low=low, high=top, under=float((error[high] < 0).mean()))
+            if count["blocks"] >= HIGH_BLOCKS:
+                big = abs(row["bias"]) >= HIGH_BIAS * np.abs(error).mean()
+                row["state"] = "under" if top < 0 and big else "over" if low > 0 and big else "unclear"
+        models[name] = row
+    return {**count, "models": models}
+
+
+# ---------------------------------------------------------------- 容易失准的样品
+
+def _kinds(test, train):
+    """把 test 的样品按输入列分成若干类，界线只由 train 决定。"""
+    if test.source is not None:
+        fresh = ~np.isin(test.source.astype(str), np.unique(train.source.astype(str)))
+        yield f"“{test.source_name}”没在 train 中出现过", fresh
+    for c in test.categorical:
+        for v in train.X[c].dropna().unique():
+            yield f"{c}为“{v}”", (test.X[c] == v).to_numpy()
+    for c in test.numeric:
+        old, new = train.X[c].dropna(), test.X[c].to_numpy()
+        zeros = (old == 0).mean()
+        if old.min() >= 0 and MOSTLY_ZERO <= zeros < 1:
+            element = ELEMENT.match(c)
+            yield f"含 {c}" if element else f"{c} 大于 0", new > 0
+            yield f"不含 {c}" if element else f"{c} 为 0", new == 0
+            continue
+        a, b = np.quantile(old, [1 / 3, 2 / 3])
+        gap = " " if c[-1].isascii() else ""
+        yield f"{c}{gap}低于 {a:.4g}", new < a
+        yield f"{c}{gap}高于 {b:.4g}", new > b
+
+
+def weak_spots(test, train, errors, resampler, limit=6):
+    """推荐模型在哪几类样品上误差明显偏大。返回这几类，以及一共比较了多少类。"""
+    overall, found, checked = errors.mean(), [], 0
+    for label, mask in _kinds(test, train):
+        blocks = len(np.unique(test.blocks[mask]))
+        if mask.sum() < WEAK_ROWS or blocks < WEAK_BLOCKS or mask.all():
+            continue
+        checked += 1
+        value = errors[mask].mean()
+        if overall > 0 and value >= WEAK_RATIO * overall:
+            low, high = span(resampler.mean(errors, mask))
+            found.append({"label": label, "rows": int(mask.sum()), "blocks": blocks, "value": float(value),
+                          "ratio": float(value / overall), "low": low, "high": high,
+                          "sure": bool(low > overall), "_mask": mask})
+    found.sort(key=lambda r: (not r["sure"], -r["ratio"]))
+    kept = []
+    for r in found:  # 几乎是同一批样品的，只留一个
+        if all((r["_mask"] & k["_mask"]).sum() < 0.7 * (r["_mask"] | k["_mask"]).sum() for k in kept):
+            kept.append(r)
+    return [{k: v for k, v in r.items() if k != "_mask"} for r in kept[:limit]], checked
+
+
+def by_source(test, train, errors):
+    """来源在 train 中出现过与没出现过的样品，分别算平均误差。"""
+    if test.source is None:
+        return None
+    seen = np.isin(test.source.astype(str), np.unique(train.source.astype(str)))
+    row = lambda m: {"rows": int(m.sum()), "errors": {n: float(e[m].mean()) for n, e in errors.items()} if m.any() else None}
+    return {"name": test.source_name, "seen": row(seen), "fresh": row(~seen)}
+
+
+# ---------------------------------------------------------------- 可疑的列与重要因素
 
 def too_good(final, ranking, close, confirmed, task):
     """成绩好得反常，或某列与目标几乎同步时，提醒用户核实这些列在预测时是否已知。"""
@@ -152,14 +293,9 @@ def too_good(final, ranking, close, confirmed, task):
             f"如果是和“{{target}}”同时测得或由它算出的，应加 --exclude 排除后重跑。")
 
 
-def importance(fitted, p, y, seed, repeats=10):
-    """在检验数据上打乱某一列，看成绩变差多少。只说明模型依赖什么，不代表因果。"""
+def importance(model, p, seed, repeats=10):
+    """在 test 上打乱某一列，看成绩变差多少。只说明模型依赖什么，不代表因果。"""
     scoring = "neg_mean_absolute_error" if p.task == "regression" else "f1_macro"
-    total = sum(len(test) for _, test in fitted)
-    drops = np.zeros((p.X.shape[1], repeats))
-    for model, test in fitted:
-        result = permutation_importance(model, p.X.iloc[test], y[test], scoring=scoring,
-                                        n_repeats=repeats, random_state=seed)
-        drops += result.importances * len(test) / total
+    drops = permutation_importance(model, p.X, p.y, scoring=scoring, n_repeats=repeats, random_state=seed).importances
     rows = [{"feature": c, "importance": float(d.mean()), "std": float(d.std())} for c, d in zip(p.X.columns, drops)]
     return sorted(rows, key=lambda r: -r["importance"])

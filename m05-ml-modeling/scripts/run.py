@@ -37,11 +37,13 @@ def build_parser():
     parser = Parser(prog="run.py", description=u"表格数据一键建模")
     commands = parser.add_subparsers(dest="command", metavar="{train,inspect,predict}")
 
-    t = commands.add_parser("train", help=u"训练并比较多种算法")
+    t = commands.add_parser("train", help=u"用同一份 train 训练几个模型，在同一份 test 上比较")
     t.add_argument("--data", required=True, help=u"整理好的表，CSV 或 XLSX")
     t.add_argument("--target", help=u"要预测的列")
-    t.add_argument("--group", help=u"批次或材料体系列，检验换一批后准不准")
-    t.add_argument("--time", help=u"时间列，用过去预测后来")
+    t.add_argument("--split", default="split", metavar="COL", help=u"划分列，每行填 train 或 test，默认为 split")
+    t.add_argument("--group", help=u"不能拆到两边的列，如配方或批次")
+    t.add_argument("--source", help=u"来源列，如文献，只用来说明误差来自哪里")
+    t.add_argument("--time", help=u"时间列，用过去预测后来，test 必须全部晚于 train")
     t.add_argument("--id", help=u"样品编号列")
     t.add_argument("--exclude", nargs="+", action="extend", default=[], metavar="COL", help=u"不能当作输入的列")
     t.add_argument("--categorical", nargs="+", action="extend", default=[], metavar="COL",
@@ -49,9 +51,10 @@ def build_parser():
     t.add_argument("--confirm-features", nargs="+", action="extend", default=[], metavar="COL",
                    help=u"用户已确认可以使用的可疑列")
     t.add_argument("--models", nargs="+", action="extend", default=[], metavar="NAME",
-                   help=u"指定算法，默认 auto，即全部适用算法")
+                   help=u"指定算法，默认 auto：数值预测比较 svm、random_forest、gpr，类别预测比较 svm、random_forest。all 为全部")
     t.add_argument("--task", choices=["auto", "regression", "classification"], default="auto")
     t.add_argument("--unit", default="", help=u"目标的单位，用于报告")
+    t.add_argument("--high", type=float, metavar="VALUE", help=u"目标达到多少算高，默认取 train 中最高的四分之一")
     t.add_argument("--time-budget", type=float, default=600, metavar="SECONDS", help=u"训练时间上限，默认 600 秒")
     t.add_argument("--raw", nargs="+", action="extend", default=[], metavar="FILE", help=u"原始数据文件，用于记录来源")
     t.add_argument("--prep-dir", help=u"整理目录，会复制到结果中")

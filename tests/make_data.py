@@ -43,6 +43,14 @@ def make_history(n_batches=8, per_batch=10, repeats=2, batch_sd=5.0, seed=0):
     return df
 
 
+def with_split(df, by="样品编号", share=0.2, seed=0, column="split"):
+    """按某一列随机划分 train 和 test，同一取值只在一边。"""
+    labels = df[by].map(str)
+    names = np.unique(labels)
+    picked = np.random.default_rng(seed).choice(names, max(1, round(len(names) * share)), replace=False)
+    return df.assign(**{column: np.where(labels.isin(picked), "test", "train")})
+
+
 def noise_floor(batch_sd=5.0):
     """即使规律完全掌握，平均绝对误差也不会低于这个水平。"""
     return float(np.sqrt(2 / np.pi) * np.sqrt(batch_sd**2 + SAMPLE_SD**2 + MEASURE_SD**2))
@@ -51,5 +59,5 @@ def noise_floor(batch_sd=5.0):
 if __name__ == "__main__":
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
-    make_history().to_csv(out / "clean.csv", index=False, encoding="utf-8-sig")
+    with_split(make_history(n_batches=15)).to_csv(out / "clean.csv", index=False, encoding="utf-8-sig")
     print(out / "clean.csv")

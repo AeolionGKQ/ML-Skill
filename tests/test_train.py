@@ -1,4 +1,4 @@
-"""从命令行跑完整流程：A1、A2、A3、A10、A11、A12、A13、A14。"""
+"""从命令行跑完整流程：A1 至 A3、A11 至 A14，B1、B3、B4、B5、B9、B10。"""
 import json
 import shutil
 import subprocess
@@ -10,8 +10,10 @@ import numpy as np
 import pandas as pd
 import pytest
 from conftest import SKILL, others
-from make_data import make_history
+from make_data import make_history, with_split
 from sklearn.metrics import f1_score
+
+import report
 
 REGRESSION = {"ridge", "pls", "tree", "knn", "svm", "random_forest", "gbdt", "gpr", "mlp"}
 CLASSIFICATION = {"logistic", "tree", "knn", "svm", "random_forest", "gbdt", "mlp"}
@@ -27,35 +29,51 @@ def board(result):
     return pd.read_csv(result.folder / "leaderboard.csv")
 
 
-def metrics(result):
-    return json.loads((result.folder / "metrics.json").read_text(encoding="utf-8"))
+def read(result, name="comparison.json"):
+    return json.loads((result.folder / name).read_text(encoding="utf-8"))
 
 
-def train(cli, path, target, *extra, group="批次"):
-    options = ["--group", group] if group else []
+def records(result):
+    return pd.read_csv(result.folder / "test_predictions.csv")
+
+
+def train(cli, path, target, *extra):
     return cli("train", "--data", path, "--target", target, "--id", "样品编号",
-               "--exclude", *others(target), "--jobs", 4, *options, *extra)
+               "--exclude", *others(target), "--jobs", 4, *extra)
 
 
-def test_a1_regression_runs_everything(cli, save):
+def test_a1_default_models_and_files(cli, save):
     r = train(cli, save(make_history()), "抗拉强度", "--unit", "MPa")
     assert r.code == 0, r["message"]
     b = board(r)
-    assert set(b["algorithm"]) == REGRESSION | {"baseline"}
-    assert (b["status"] == "完成").all()
-    assert b["selected"].sum() == 1
-    for name in ("report.html", "metrics.json", "evaluation.csv", "splits.csv", "model/pipeline.joblib",
-                 "model/manifest.json", "reproduce/run.json", "reproduce/requirements.lock"):
+    assert set(b["algorithm"]) == {"svm", "random_forest", "gpr", "baseline"}
+    assert (b["status"] == "完成").all() and b["recommended"].sum() == 1
+    for name in ("report.html", "comparison.json", "selection.json", "test_predictions.csv", "splits.csv",
+                 "models/svm.joblib", "models/random_forest.joblib", "models/gpr.joblib", "models/baseline.joblib",
+                 "models/manifest.json", "reproduce/run.json", "reproduce/requirements.lock"):
         assert (r.folder / name).stat().st_size > 0
 
 
+def test_a1_every_algorithm_still_works(cli, save):
+    path = save(make_history())
+    number, two, three = together(*(lambda t=t: train(cli, path, t, "--models", "all", "--jobs", 2)
+                                    for t in ("抗拉强度", "是否合格", "性能等级")))
+    for r, names in ((number, REGRESSION), (two, CLASSIFICATION), (three, CLASSIFICATION)):
+        assert r.code == 0, r["message"]
+        assert set(board(r)["algorithm"]) == names | {"baseline"} and (board(r)["status"] == "完成").all()
+
+
 @pytest.mark.parametrize("target", ["是否合格", "性能等级"])
-def test_a2_classification_runs_everything(cli, save, target):
-    r = train(cli, save(make_history()), target)
+def test_a2_classification(cli, save, target):
+    r = train(cli, save(make_history(n_batches=12)), target)
     assert r.code == 0, r["message"]
-    b = board(r)
-    assert set(b["algorithm"]) == CLASSIFICATION | {"baseline"}
-    assert (b["status"] == "完成").all()
+    assert set(board(r)["algorithm"]) == {"svm", "random_forest", "baseline"}
+    e, f = records(r), read(r)
+    for m in f["models"]:
+        assert m["test"]["macro_f1"] == pytest.approx(f1_score(e["实测值"], e[f"{m['label']} 预测值"], average="macro", zero_division=0))
+        assert ((e["实测值"] == e[f"{m['label']} 预测值"]) == (e[f"{m['label']} 是否正确"] == "是")).all()
+    html = (r.folder / "report.html").read_text(encoding="utf-8")
+    assert "容易认错哪些类别" in html and "被低估" not in html
 
 
 def test_a3_only_requested_algorithms(cli, save):
@@ -70,41 +88,129 @@ def test_a3_only_requested_algorithms(cli, save):
     assert unknown["status"] == "invalid_config" and "xgboost" in unknown["message"]
 
 
-def test_a10_scores_can_be_recomputed(cli, save):
-    path = save(make_history())
-    r, c = together(lambda: train(cli, path, "抗拉强度", "--models", "ridge", "tree", "--jobs", 1),
-                    lambda: train(cli, path, "性能等级", "--models", "logistic", "--jobs", 1))
-    e = pd.read_csv(r.folder / "evaluation.csv")
-    mae = (e["actual"] - e["predicted"]).abs().mean()
-    assert metrics(r)["final"]["mae"] == pytest.approx(mae)
-    worst = (e["actual"] - e["predicted"]).abs().groupby(e["group"]).mean().max()
-    assert metrics(r)["groups"][0]["mae"] == pytest.approx(worst)
-    assert len(e) == 160 and e["row_id"].is_unique
+def test_b1_bad_splits_are_refused(cli, save):
+    good = with_split(make_history())
+    first = good["样品编号"].iloc[0]
+    other = "train" if good["split"].iloc[0] == "test" else "test"
+    cases = {"没有这一列": (make_history(), "没有划分列“split”"),
+             "拆开": (good.assign(split=good["split"].where(good.index != 0, other)), first),
+             "写错": (good.assign(split=good["split"].where(good.index != 3, "验证")), "第 5 行是“验证”"),
+             "漏划": (good.assign(split=good["split"].where(good.index != 3)), "第 5 行"),
+             "只有一边": (good.assign(split="train"), "两边都要有数据")}
+    for name, (df, expected) in cases.items():
+        r = train(cli, save(df, f"{name}.csv", split=False), "抗拉强度")
+        assert r["status"] == "invalid_config" and r.code == 2 and expected in r["message"], (name, r["message"])
+    r = cli("train", "--data", save(good.assign(split=good["split"].where(good.index != 0, other)), "分组.csv"), "--target", "抗拉强度",
+            "--group", "样品编号", "--exclude", *others("抗拉强度"))
+    assert r["status"] == "invalid_config" and f"“样品编号”同时出现在 train 和 test 里：{first}" in r["message"]
 
-    r = c
-    e = pd.read_csv(r.folder / "evaluation.csv")
-    assert metrics(r)["final"]["macro_f1"] == pytest.approx(f1_score(e["actual"], e["predicted"], average="macro"))
+
+def test_b1_rows_without_target_may_be_left_out(cli, save):
+    df = with_split(make_history())
+    df.loc[:9, ["抗拉强度", "split"]] = None
+    r = train(cli, save(df), "抗拉强度", "--models", "ridge", "--jobs", 1)
+    assert r.code == 0 and any("10 行缺少" in n for n in r["summary"]["notes"])
+
+
+def test_b3_b4_b5_everything_can_be_recomputed(cli, save):
+    """训练行相同；成绩能从逐条结果重算；重新加载的模型给出同样的预测。"""
+    df = with_split(make_history(n_batches=20, seed=4))
+    path = save(df)
+    r = cli("train", "--data", path, "--target", "抗拉强度", "--group", "样品编号", "--source", "批次",
+            "--exclude", *others("抗拉强度"), "--unit", "MPa", "--jobs", 4)
+    assert r.code == 0, r["message"]
+    f, e, chosen, rows = read(r), records(r), read(r, "selection.json"), pd.read_csv(r.folder / "splits.csv")
+    test = df[df["split"] == "test"]
+    assert list(e["row_id"]) == list(test["row_id"]) and set(e["样品编号"]) == set(test["样品编号"])
+    assert not set(rows["样品编号"][rows["split"] == "train"]) & set(rows["样品编号"][rows["split"] == "test"])
+    assert ((rows["split"] == "test") == (rows["train 内的折"] == 0)).all()
+
+    assert chosen["train_rows"] == (df["split"] == "train").sum() and set(chosen["models"]) == {"svm", "random_forest", "gpr", "baseline"}
+    limit = df.loc[df["split"] == "train", "抗拉强度"].quantile(0.75)
+    assert f["high"]["threshold"] == pytest.approx(limit)
+    top = e["实测值"] >= limit
+    assert ((e["是否高强度"] == "是") == top).all()
+    label = {m["name"]: m["label"] for m in f["models"]}
+    assert e["猜中位数 预测值"].iloc[0] == pytest.approx(df.loc[df["split"] == "train", "抗拉强度"].median())
+    for m in f["models"]:
+        error = e[f"{m['label']} 误差"]
+        np.testing.assert_allclose(error, e[f"{m['label']} 预测值"] - e["实测值"], atol=1e-6)
+        assert m["test"]["mae"] == pytest.approx(error.abs().mean(), rel=1e-4)
+        assert m["test"]["abs_error_p90"] == pytest.approx(error.abs().quantile(0.9), rel=1e-4)
+        assert f["high"]["models"][m["name"]]["bias"] == pytest.approx(error[top].mean(), rel=1e-3, abs=1e-3)
+        assert f["high"]["models"][m["name"]]["under"] == pytest.approx((error[top] < 0).mean())
+        inputs = test[f["features"]].astype({c: object for c in ("材料体系", "冷却方式")})
+        again = joblib.load(r.folder / f"models/{m['name']}.joblib").predict(inputs)
+        np.testing.assert_allclose(again, e[f"{m['label']} 预测值"], rtol=1e-5)
+    mae = {n: e[f"{label[n]} 误差"].abs().mean() for n in label}
+    for n, gap in f["judgement"]["rivals"].items():
+        assert gap["gap"] == pytest.approx(mae[n] - mae[f["recommended"]], rel=1e-2, abs=1e-3)
+        assert gap["low"] <= gap["gap"] <= gap["high"]
+    cv = {n: m["cv_loss"] for n, m in chosen["models"].items() if n != "baseline"}
+    assert chosen["recommended"] == f["recommended"] == min(cv, key=cv.get)
     html = (r.folder / "report.html").read_text(encoding="utf-8")
-    assert f"正确率 {(e['actual'] == e['predicted']).mean() * 100:.0f}%" in html
+    assert f["conclusion"]["title"] in html and all(f'<span class="name">{v}</span>' in html for v in label.values())
+
+
+def test_b9_homepage_wording(cli, save):
+    """用一次真实结果改写判断，核对每种情况下首页说的话，并且只说比较过的事。"""
+    r = train(cli, save(make_history(n_batches=12)), "抗拉强度", "--unit", "MPa")
+    f = read(r)
+    main = f["recommended"]
+    near, far = (m["name"] for m in f["models"] if m["name"] not in (main, "baseline"))
+    label = {m["name"]: m["label"] for m in f["models"]}
+
+    def says(kind, a, b, runner=near):
+        rivals = {n: dict(zip(("gap", "low", "high"), v)) for n, v in ((near, a), (far, b))}
+        f["judgement"] = {"kind": kind, "rivals": rivals, "runner": runner, "resolution": 5.0,
+                          "tied": [n for n, v in rivals.items() if v["low"] <= 0 <= v["high"]],
+                          "behind": [n for n, v in rivals.items() if v["low"] > 0],
+                          "ahead": [n for n, v in rivals.items() if v["high"] < 0]}
+        c = report.conclusion(f)
+        return c["title"].replace(" ", ""), "".join(c["paras"]).replace(" ", "")
+
+    me, close, last = (label[n].replace(" ", "") for n in (main, near, far))
+    title, text = says("clear", (8, 3, 13), (20, 11, 30))
+    assert title == f"{me}更适合预测同类的新样品" and f"比{close}低8.00MPa" in text and "3.00MPa至13.0MPa" in text
+    title, text = says("tie", (2, -3, 7), (20, 11, 30))
+    assert title == f"{me}和{close}差距很小，分不出高下" and f"。{me}明显好于{last}。" in text and "它们都" not in text
+    title, text = says("tie", (-2, -7, 3), (4, -1, 9))
+    assert title.startswith("3个模型差距很小") and f"比{close}高2.00MPa" in text and "可能低3.00MPa，也可能高7.00MPa" in text
+    title, text = says("conflict", (-8, -13, -3), (4, -1, 9))
+    assert title.startswith("train和test的结论相反") and f"{close}的平均误差低8.00MPa（范围3.00MPa至13.0MPa）" in text
+    next(m for m in f["models"] if m["recommended"])["versus_baseline"]["verdict"] = "none"
+    title, _ = says("unusable", (2, -3, 7), (4, -1, 9))
+    assert title == "暂不建议用来预测同类的新样品"
+
+
+def test_b10_reused_test_and_changed_split_are_reported(cli, save):
+    df = make_history(n_batches=12)
+    run = lambda seed: cli("train", "--data", save(with_split(df, seed=seed), f"{seed}.csv"), "--target", "抗拉强度", "--id", "样品编号",
+                           "--exclude", *others("抗拉强度"), "--models", "ridge", "--jobs", 1)
+    first, second, changed = run(0), run(0), run(1)
+    assert first["summary"]["split"]["used_before"] == 0 and not any("次使用" in n for n in first["summary"]["notes"])
+    assert any("第 2 次使用" in n for n in second["summary"]["notes"])
+    assert changed["summary"]["split"]["other_splits"] == 2 and "另一种 train/test 划分跑过 2 次" in changed["message"]
+
+
+def test_b10_small_test_is_exploratory(cli, save):
+    r = train(cli, save(make_history(4, 10)), "抗拉强度", "--models", "ridge", "tree", "--jobs", 1)
+    assert r["summary"]["judgement"] == "exploratory" and "数据太少" in r["message"]
 
 
 def test_a11_same_seed_same_result(cli, save):
     path = save(make_history())
     a, b = together(*(lambda jobs=jobs: train(cli, path, "抗拉强度", "--jobs", jobs) for jobs in (4, 3)))
-    assert a["summary"]["algorithm"] == b["summary"]["algorithm"]
-    x, y = (pd.read_csv(r.folder / "evaluation.csv")["predicted"] for r in (a, b))
+    assert a["summary"]["recommended"] == b["summary"]["recommended"]
+    x, y = (records(r).select_dtypes("number") for r in (a, b))
     np.testing.assert_allclose(x, y, rtol=1e-9)
-    p, q = (joblib.load(r.folder / "model/pipeline.joblib").predict(
-        make_history(seed=5)[["材料体系", "碳含量", "温度", "保温时间", "冷却方式"]].astype({"材料体系": object, "冷却方式": object}))
-        for r in (a, b))
-    np.testing.assert_allclose(p, q, rtol=1e-9)
 
 
 def test_a12_time_budget_keeps_finished_algorithms(cli, save):
-    r = train(cli, save(make_history()), "抗拉强度", "--time-budget", "0.01")
+    r = train(cli, save(make_history()), "抗拉强度", "--models", "all", "--time-budget", "0.01")
     assert r.code == 0, r["message"]
     b = board(r).set_index("algorithm")
-    assert b.loc["ridge", "status"] == "完成"
+    assert b.loc["ridge", "status"] == b.loc["baseline", "status"] == "完成"
     late = b[b["status"] == "超时"]
     assert len(late) == 8 and late["note"].str.contains("上限").all()
 
@@ -121,7 +227,7 @@ def test_a12_one_failure_does_not_stop_others(monkeypatch, save, tmp_path):
         return build(name, *args)
 
     monkeypatch.setattr(models, "build", broken)
-    argv = ["train", "--data", str(save(make_history())), "--target", "抗拉强度", "--group", "批次", "--id", "样品编号",
+    argv = ["train", "--data", str(save(make_history())), "--target", "抗拉强度", "--id", "样品编号",
             "--exclude", *others("抗拉强度"), "--models", "ridge", "tree", "--jobs", "1", "--output-dir", str(tmp_path / "out")]
     r = trainer.run(run.build_parser().parse_args(argv), argv, str(SKILL))
     assert r["status"] == "completed"
@@ -152,8 +258,8 @@ def test_a13_other_folder_with_chinese_and_spaces(cli, save, tmp_path):
     (prep / "prep.py").write_text("# 整理代码\n", encoding="utf-8")
     raw = work / "原始 数据.csv"
     raw.write_text("a\n1\n", encoding="utf-8")
-    make_history().to_csv(prep / "整理后.csv", index=False, encoding="gb18030")
-    r = cli("train", "--data", "prep/拉伸/整理后.csv", "--target", "抗拉强度", "--id", "样品编号", "--group", "批次",
+    with_split(make_history()).to_csv(prep / "整理后.csv", index=False, encoding="gb18030")
+    r = cli("train", "--data", "prep/拉伸/整理后.csv", "--target", "抗拉强度", "--id", "样品编号",
             "--exclude", *others("抗拉强度"), "--models", "ridge", "--jobs", "1", "--raw", "原始 数据.csv", "--prep-dir", "prep/拉伸", cwd=work)
     assert r.code == 0, r["message"]
     assert r.folder.parent == work / "runs"
@@ -212,7 +318,7 @@ def test_a14_missing_dependencies(cli, save, tmp_path):
 
 def test_report_escapes_text_from_data(cli, save):
     df = make_history().rename(columns={"碳含量": "<script>alert(1)</script>"})
-    df["批次"] = df["批次"].replace("B01", "<img src=x onerror=alert(2)>")
+    df["样品编号"] = df["样品编号"].map(lambda v: f"<img src=x onerror=alert('{v}')>")
     r = train(cli, save(df), "抗拉强度", "--models", "ridge")
     html = (r.folder / "report.html").read_text(encoding="utf-8")
     assert "<script>alert(1)" not in html and "<img src=x" not in html

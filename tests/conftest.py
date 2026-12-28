@@ -10,6 +10,8 @@ SKILL = ROOT / "m05-ml-modeling"
 sys.path[:0] = [str(SKILL / "scripts"), str(ROOT / "tests")]
 sys.dont_write_bytecode = True
 
+from make_data import with_split  # noqa: E402
+
 AFTER_TEST = ["硬度", "是否合格", "性能等级", "抗拉强度"]
 
 
@@ -47,7 +49,9 @@ def cli(tmp_path):
 
 @pytest.fixture
 def save(tmp_path):
-    def write(df, name="clean.csv"):
+    def write(df, name="clean.csv", split=True):
+        if split and "split" not in df and "样品编号" in df:
+            df = with_split(df)
         path = tmp_path / name
         if name.endswith(".xlsx"):
             df.to_excel(path, index=False)

@@ -4,11 +4,12 @@ import difflib
 import io
 import re
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from scipy.stats import ks_2samp
 
 from contract import ask, invalid, question
 
@@ -21,11 +22,12 @@ FEW_INTEGERS = 10          # 整数目标不超过这么多种取值时，要问
 NEAR_COPY = 0.999          # 与目标的相关系数超过它就要用户确认
 VERY_CLOSE = 0.97          # 超过它不打断，但在结果里提醒
 REPEATED = 0.3             # 有这么多行只差一列不同时，提醒可能是同一样品
-MIN_SAMPLES = 10           # 独立样品少于它就停止
+MIN_SAMPLES = 10           # train 中的独立样品少于它就停止
 MIN_PER_CLASS = 5          # 每个类别至少要有的独立样品数
+UNEVEN = 0.25              # train 与 test 的目标值分布相差超过它就提醒
 
 MISSING = {"", "na", "n/a", "nan", "null", "none", "-", "—", "–", "/"}
-BATCH_HINT = re.compile(r"批次|批号|炉号|炉次|文献|batch|\blot\b|heat_?(no|id)|\bdoi\b", re.I)
+BATCH_HINT = re.compile(r"配方|批次|批号|炉号|炉次|文献|batch|\blot\b|heat_?(no|id)|\bdoi\b", re.I)
 
 
 @dataclass
@@ -37,19 +39,21 @@ class Problem:
     target: str
     unit: str
     row_id: np.ndarray
-    units: np.ndarray            # 独立样品编码，同一编码不会被拆到两侧
-    sample_labels: np.ndarray
+    test: np.ndarray             # True 的行属于 test
+    units: np.ndarray            # 独立样品编码
+    blocks: np.ndarray           # 不能拆到两边的编码：有 --group 按分组，没有则按独立样品
+    block_labels: np.ndarray
     numeric: list
     categorical: list
-    groups: np.ndarray = None    # 受保护分组编码，已合并共享样品的分组
-    group_labels: np.ndarray = None
     group_name: str = None
+    source: np.ndarray = None    # 来源，如文献，只用来说明误差来自哪里
+    source_name: str = None
     time: np.ndarray = None
     time_name: str = None
     notes: list = field(default_factory=list)
     close: list = field(default_factory=list)      # 与目标关系很密切、需要提醒的列
     confirmed: list = field(default_factory=list)  # 用户确认过预测时已知的列
-    alerts: list = field(default_factory=list)     # 会影响成绩可信度的提醒，写进一句话结论
+    alerts: list = field(default_factory=list)     # 会影响成绩可信度的提醒，写进结论
     dropped: list = field(default_factory=list)
     rows_total: int = 0
     rows_without_target: int = 0
@@ -57,6 +61,21 @@ class Problem:
     @property
     def n_samples(self):
         return len(np.unique(self.units))
+
+    @property
+    def n_blocks(self):
+        return len(np.unique(self.blocks))
+
+    @property
+    def block_name(self):
+        return self.group_name or "样品"
+
+    def part(self, mask):
+        """只含一部分行的问题。训练阶段只拿到 train 这一份，看不到 test。"""
+        pick = lambda v: None if v is None else v[mask]
+        return replace(self, X=self.X[mask].reset_index(drop=True), y=self.y[mask], row_id=self.row_id[mask],
+                       test=self.test[mask], units=self.units[mask], blocks=self.blocks[mask],
+                       block_labels=self.block_labels[mask], source=pick(self.source), time=pick(self.time))
 
 
 # ---------------------------------------------------------------- 读表
@@ -253,9 +272,12 @@ def _useless_columns(X, texts):
             if kinds >= max(10, 0.9 * distinct, n / 5):
                 dropped[name] = "几乎每个样品都不同，像编号或备注"
         elif n >= 10 and kinds == n and X[name].notna().all():
+            # test 的行已经拿走，序号中间会缺号，所以不能只认首尾相连的整数
             values = X[name]
-            if (values % 1 == 0).all() and values.max() - values.min() + 1 == n:
-                dropped[name] = "连续整数，像序号"
+            span = values.max() - values.min() + 1
+            in_step = (values - X.index).nunique() == 1
+            if (values % 1 == 0).all() and (span == n or in_step or (n >= 30 and span <= n / 0.6)):
+                dropped[name] = "整数几乎连续、互不重复，像序号"
     return dropped
 
 
@@ -328,17 +350,87 @@ def _merge_groups(units, groups):
     return pd.factorize(np.array([find(g) for g in groups]))[0]
 
 
+# ---------------------------------------------------------------- train 与 test
+
+def _read_split(df, name):
+    """返回哪些行属于 test。划分由 agent 完成，这里只检查有没有划好。"""
+    if name not in df.columns:
+        raise invalid(f"表里没有划分列“{name}”。请先划分 train 和 test：在表中加一列“{name}”，每行填 train 或 test，"
+                      "再重新训练。划分要求见 SKILL.md。")
+    gaps = df.index[df[name].isna()]
+    if len(gaps):
+        raise invalid(f"有 {len(gaps)} 行有目标值，却没有划分到 train 或 test（如第 {'、'.join(map(str, gaps[:5]))} 行）。")
+    side = as_labels(df[name]).str.strip().str.lower()
+    wrong = side[~side.isin(["train", "test"])]
+    if len(wrong):
+        raise invalid(f"划分列“{name}”只能填 train 或 test，但第 {wrong.index[0]} 行是“{df[name][wrong.index[0]]}”，"
+                      f"共 {len(wrong)} 行不符合。")
+    test = (side == "test").to_numpy()
+    if test.all() or not test.any():
+        raise invalid(f"划分列“{name}”里全是 {'test' if test.all() else 'train'}，两边都要有数据。")
+    return test
+
+
+def _check_sides(p, rows, has_id):
+    """同一分组或同一样品不能同时出现在两边。"""
+    codes, inverse = np.unique(p.blocks, return_inverse=True)
+    both = (np.bincount(inverse, p.test) > 0) & (np.bincount(inverse, ~p.test) > 0)
+    if both.any():
+        bad = both[inverse]
+        if p.group_name or has_id:
+            labels = list(dict.fromkeys(p.block_labels[bad].astype(str)))
+            what = f"“{p.group_name}”" if p.group_name else "样品"
+            shown = "、".join(labels[:8]) + (f" 等 {len(labels)} 个" if len(labels) > 8 else "")
+            raise invalid(f"有的{what}同时出现在 train 和 test 里：{shown}。同一个{what}只能放在一边，请修改划分后重跑。")
+        first = rows[p.blocks == codes[both][0]]
+        raise invalid(f"有 {int(both.sum())} 组输入完全相同的行被分到了两边（如第 {'、'.join(map(str, first[:4]))} 行）。"
+                      "它们应当放在同一边。如果确实是不同的样品，加 --id row_id 重跑。")
+    if p.time is not None and p.time[~p.test].max() >= p.time[p.test].min():
+        raise invalid(f"按“{p.time_name}”看，test 里有的数据不晚于 train。预测以后的样品时，test 应当全部晚于 train。")
+
+
+def _compare_sides(p):
+    """两边差别太大，或有重复收录的记录时，写进提醒。"""
+    if p.task == "regression":
+        value = pd.Series(p.y).groupby(p.blocks).median()
+        side = pd.Series(p.test).groupby(p.blocks).first()
+        a, b = value[~side], value[side]
+        gap = ks_2samp(a, b)
+        uneven = gap.statistic > UNEVEN and gap.pvalue < 0.01
+        if uneven:
+            p.notes.append(f"train 和 test 的“{p.target}”分布相差较大：中位数分别是 {a.median():.4g} 和 {b.median():.4g}。"
+                           "成绩可能不代表一般情况。")
+        if p.time is None:
+            key = pd.util.hash_pandas_object(p.X.assign(_y=p.y), index=False).to_numpy()
+            leaked = int(np.isin(key[p.test], key[~p.test]).sum())
+            if leaked:
+                p.alerts.append(f"有 {leaked} 条 test 记录与 train 中的记录输入和“{p.target}”完全相同，可能是重复收录。"
+                                "这会让成绩偏好，应去重后重新划分。")
+            if p.source is not None:
+                same = pd.DataFrame({"k": key, "b": p.blocks, "s": p.source.astype(str)}).drop_duplicates()
+                extra = int(same.duplicated(["k", "b"]).sum())
+                if extra:
+                    p.notes.append(f"有 {extra} 条记录与另一个“{p.source_name}”中的记录完全相同，可能是重复收录，计算误差时会被重复计入。")
+    else:
+        share = [pd.Series(p.y[m]).value_counts(normalize=True) for m in (~p.test, p.test)]
+        if share[0].sub(share[1], fill_value=0).abs().sum() / 2 > UNEVEN:
+            p.notes.append("train 和 test 的各类别比例相差较大，成绩可能不代表一般情况。")
+
+
 # ---------------------------------------------------------------- 汇总
 
 def build_problem(args):
-    """从命令参数得到可以直接训练的问题。任何不合格之处都在这里停下。"""
+    """从命令参数得到可以直接训练的问题。任何不合格之处都在这里停下。
+
+    哪些列能用、有没有可疑的列，都只看 train 来判断，test 的内容不影响训练。
+    """
     df = read_table(args.data)
     _need_columns(df, args.exclude, "--exclude")
     if not args.target:
-        options = [c for c in df.columns if c not in args.exclude and c != "row_id"]
+        options = [c for c in df.columns if c not in [*args.exclude, args.split, "row_id"]]
         raise ask("还没有指定要预测什么。",
                   question("target", "想预测哪一列？", options, "没有确认目标就不能训练", "加 --target 列名"))
-    roles = {"--target": args.target, "--group": args.group, "--time": args.time, "--id": args.id}
+    roles = {"--target": args.target, "--group": args.group, "--source": args.source, "--time": args.time, "--id": args.id}
     roles = {option: name for option, name in roles.items() if name}
     generated_row_id = "row_id" not in df.columns
     if generated_row_id:
@@ -347,8 +439,8 @@ def build_problem(args):
         _need_columns(df, [name], option)
         if option != "--target" and name == args.target:
             raise invalid(f"“{name}”既是目标又是 {option}，请检查参数。")
-    if args.target in args.exclude:
-        raise invalid(f"“{args.target}”既是目标又被排除，请检查参数。")
+    if args.target in args.exclude or args.target == args.split:
+        raise invalid(f"“{args.target}”既是目标又有其他用途，请检查参数。")
     _need_columns(df, args.confirm_features, "--confirm-features")
     _need_columns(df, args.categorical, "--categorical")
 
@@ -359,7 +451,7 @@ def build_problem(args):
     df = df[df[args.target].notna()]
     lost = total - len(df)
     if lost:
-        notes.append(f"有 {lost} 行缺少“{args.target}”的实测值，没有参与训练。")
+        notes.append(f"有 {lost} 行缺少“{args.target}”的实测值，没有参与训练和检验。")
     if df.empty or df[args.target].nunique() < 2:
         raise invalid(f"目标列“{args.target}”只有一个取值或全部缺失，无法训练。")
     for option in ("--group", "--time", "--id"):
@@ -367,14 +459,19 @@ def build_problem(args):
             _need_complete(df, roles[option], option)
 
     task, y = detect_task(args.target, df[args.target], args.task)
-    reserved = set(roles.values()) | set(args.exclude) | {"row_id"}
+    y = y.astype(float) if task == "regression" else np.asarray(y, dtype=object).astype(str)
+    test = _read_split(df, args.split)
+    if len(np.unique(y[~test])) < 2:
+        raise invalid(f"train 中的“{args.target}”只有一个取值，无法训练。请重新划分。")
+
+    reserved = set(roles.values()) | set(args.exclude) | {"row_id", args.split}
     columns = [c for c in df.columns if c not in reserved]
     X, numeric, texts = _type_columns(df, columns, set(args.categorical))
-    confirmed, close = _check_leakage(X, y, task, numeric, args.target, set(args.confirm_features))
+    confirmed, close = _check_leakage(X[~test], y[~test], task, numeric, args.target, set(args.confirm_features))
     if confirmed:
         notes.append(f"{'、'.join(confirmed)}与目标关系异常密切，用户已确认可以使用。")
 
-    dropped = _useless_columns(X, texts)
+    dropped = _useless_columns(X[~test], texts)
     X = X.drop(columns=list(dropped))
     numeric = [c for c in numeric if c in X.columns]
     texts = [c for c in texts if c in X.columns]
@@ -398,13 +495,11 @@ def build_problem(args):
             key["_time"] = as_labels(df[args.time])
         units = pd.factorize(pd.util.hash_pandas_object(key, index=False))[0]
         sample_labels = pd.Series([f"样品{u + 1}" for u in units], index=df.index)
-        if len(np.unique(units)) < len(df):
-            notes.append(f"没有样品编号，输入完全相同的行被当作同一样品的重复测量，共 {len(np.unique(units))} 个样品。")
 
-    n_units = len(np.unique(units))
+    n_units = len(np.unique(units[~test]))
     if n_units < MIN_SAMPLES:
         hint = "" if args.id else "如果每一行其实是不同的样品，加 --id row_id。"
-        raise invalid(f"独立样品只有 {n_units} 个，少于 {MIN_SAMPLES} 个，训练结果没有参考价值，建议补充数据。{hint}")
+        raise invalid(f"train 中的独立样品只有 {n_units} 个，少于 {MIN_SAMPLES} 个，训练结果没有参考价值，建议补充数据。{hint}")
     if task == "classification":
         counts = pd.Series(units).groupby(np.asarray(y, dtype=object)).nunique().sort_values()
         rare = counts[counts < MIN_PER_CLASS]
@@ -415,33 +510,37 @@ def build_problem(args):
                       question("rare_classes", f"这些类别样品太少：{shown}{more}。怎么处理？",
                                ["与相近的类别合并", "这次先不预测这些类别", "先补充数据"],
                                "样品太少，学不到规律，也没法检验",
-                               "合并或去掉这些类别后，重新整理数据再训练"))
+                               "合并或去掉这些类别后，重新整理数据、重新划分再训练"))
+        unseen = sorted(set(y[test]) - set(y[~test]))
+        if unseen:
+            raise invalid(f"类别“{'、'.join(unseen)}”只出现在 test 里，模型没有机会学到它。请重新划分，让每个类别两边都有。")
 
+    codes = units if group is None else _merge_groups(units, pd.factorize(group)[0])
+    if group is not None and len(np.unique(codes)) < group.nunique():
+        notes.append(f"有样品同时出现在多个“{args.group}”中，这些分组已当作同一组处理。")
     problem = Problem(
         X=X.reset_index(drop=True), y=y, task=task, target=args.target, unit=args.unit,
         row_id=as_labels(df["row_id"].where(df["row_id"].notna(), pd.Series(df.index, index=df.index))).to_numpy(),
-        units=units, sample_labels=sample_labels.to_numpy(), numeric=numeric, categorical=texts,
+        test=test, units=units, blocks=codes, block_labels=(sample_labels if group is None else group).to_numpy(),
+        numeric=numeric, categorical=texts, group_name=args.group,
+        source=as_labels(df[args.source]).fillna("未记录").to_numpy() if args.source else None, source_name=args.source,
         notes=notes, close=close, confirmed=list(args.confirm_features), dropped=[{"column": k, "reason": v} for k, v in dropped.items()],
         rows_total=total, rows_without_target=lost)
-
-    if args.group:
-        codes = pd.factorize(group)[0]
-        merged = _merge_groups(units, codes)
-        if len(np.unique(merged)) < len(np.unique(codes)):
-            notes.append(f"有样品同时出现在多个“{args.group}”中，已把这些分组合并后再划分。")
-        problem.groups, problem.group_labels, problem.group_name = merged, group.to_numpy(), args.group
     if args.time:
         problem.time, problem.time_name = _parse_time(df[args.time], args.time), args.time
+
+    _check_sides(problem, df.index.to_numpy(), bool(args.id))
+    _compare_sides(problem)
     if not args.group and not args.time and not args.id:
         found = _repeated_except_one(problem.X, units)
         if found:
             problem.alerts.append(f"有 {found[1]} 个样品除了“{found[0]}”，其他输入都与别的样品相同，可能是同一样品测了多次。"
-                                  "如果是，应给每个样品编号并加 --id 重跑，否则成绩会偏好。")
+                                  "如果是，应给每个样品编号，让同一样品只在一边，并加 --id 重跑，否则成绩会偏好。")
     if not args.group and not args.time:
-        hints = [c for c in df.columns if BATCH_HINT.search(c) and c != args.target and df[c].nunique() > 1]
+        hints = [c for c in df.columns if BATCH_HINT.search(c) and c not in (args.target, args.source) and df[c].nunique() > 1]
         if hints:
-            notes.append(f"数据里有“{hints[0]}”列，但这次没有按它检验。如果要预测新的{hints[0]}，"
-                         f"应加 --group {hints[0]} 重跑，成绩可能会变差。")
+            notes.append(f"数据里有“{hints[0]}”列，但这次没有用 --group 说明它不能拆开。如果要预测新的{hints[0]}，"
+                         f"应按{hints[0]}划分，并加 --group {hints[0]} 重跑。")
     return problem
 
 
