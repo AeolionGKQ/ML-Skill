@@ -51,7 +51,7 @@ def build_parser():
     t.add_argument("--confirm-features", nargs="+", action="extend", default=[], metavar="COL",
                    help=u"用户已确认可以使用的可疑列")
     t.add_argument("--models", nargs="+", action="extend", default=[], metavar="NAME",
-                   help=u"指定算法，默认 auto：数值预测比较 svm、random_forest、gpr，类别预测比较 svm、random_forest。all 为全部")
+                   help=u"指定算法，默认 auto：数值预测比较 svm、random_forest、gpr、mlp，类别预测比较 svm、random_forest、mlp。all 为全部")
     t.add_argument("--task", choices=["auto", "regression", "classification"], default="auto")
     t.add_argument("--unit", default="", help=u"目标的单位，用于报告")
     t.add_argument("--high", type=float, metavar="VALUE", help=u"目标达到多少算高，默认取 train 中最高的四分之一")

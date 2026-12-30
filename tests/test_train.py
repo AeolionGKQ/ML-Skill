@@ -46,10 +46,11 @@ def test_a1_default_models_and_files(cli, save):
     r = train(cli, save(make_history()), "抗拉强度", "--unit", "MPa")
     assert r.code == 0, r["message"]
     b = board(r)
-    assert set(b["algorithm"]) == {"svm", "random_forest", "gpr", "baseline"}
+    assert set(b["algorithm"]) == {"svm", "random_forest", "gpr", "mlp", "baseline"}
     assert (b["status"] == "完成").all() and b["recommended"].sum() == 1
     for name in ("report.html", "comparison.json", "selection.json", "test_predictions.csv", "splits.csv",
-                 "models/svm.joblib", "models/random_forest.joblib", "models/gpr.joblib", "models/baseline.joblib",
+                 "models/svm.joblib", "models/random_forest.joblib", "models/gpr.joblib", "models/mlp.joblib",
+                 "models/baseline.joblib",
                  "models/manifest.json", "reproduce/run.json", "reproduce/requirements.lock"):
         assert (r.folder / name).stat().st_size > 0
 
@@ -63,11 +64,30 @@ def test_a1_every_algorithm_still_works(cli, save):
         assert set(board(r)["algorithm"]) == names | {"baseline"} and (board(r)["status"] == "完成").all()
 
 
+def test_a1_neural_network_is_two_layers_and_adapts_to_size():
+    """第四种方法是两层神经网络：网格都是两层；行数多时只用 adam，并让它提前停止。"""
+    import models
+    from types import SimpleNamespace
+    assert "mlp" in models.DEFAULT["regression"] and "mlp" in models.DEFAULT["classification"]
+    for pool in (models.REGRESSION, models.CLASSIFICATION):
+        algo = next(a for a in pool if a.name == "mlp")
+        assert algo.label == "两层神经网络"
+        assert all(len(c["hidden_layer_sizes"]) == 2 for c in algo.params)
+        assert {c["solver"] for c in algo.params} == {"lbfgs", "adam"}
+        assert models.grid(algo, SimpleNamespace(y=np.zeros(500))) == algo.params
+        big = models.grid(algo, SimpleNamespace(y=np.zeros(50000)))
+        assert big and {c["solver"] for c in big} == {"adam"}
+    params = {"hidden_layer_sizes": (32, 16), "alpha": 1.0, "solver": "adam"}
+    assert models._estimator("mlp", "regression", params, 42, 500).regressor.early_stopping is False
+    assert models._estimator("mlp", "regression", params, 42, 50000).regressor.early_stopping is True
+    assert models._estimator("mlp", "classification", params, 42, 50000).early_stopping is True
+
+
 @pytest.mark.parametrize("target", ["是否合格", "性能等级"])
 def test_a2_classification(cli, save, target):
     r = train(cli, save(make_history(n_batches=12)), target)
     assert r.code == 0, r["message"]
-    assert set(board(r)["algorithm"]) == {"svm", "random_forest", "baseline"}
+    assert set(board(r)["algorithm"]) == {"svm", "random_forest", "mlp", "baseline"}
     e, f = records(r), read(r)
     for m in f["models"]:
         assert m["test"]["macro_f1"] == pytest.approx(f1_score(e["实测值"], e[f"{m['label']} 预测值"], average="macro", zero_division=0))
@@ -125,7 +145,7 @@ def test_b3_b4_b5_everything_can_be_recomputed(cli, save):
     assert not set(rows["样品编号"][rows["split"] == "train"]) & set(rows["样品编号"][rows["split"] == "test"])
     assert ((rows["split"] == "test") == (rows["train 内的折"] == 0)).all()
 
-    assert chosen["train_rows"] == (df["split"] == "train").sum() and set(chosen["models"]) == {"svm", "random_forest", "gpr", "baseline"}
+    assert chosen["train_rows"] == (df["split"] == "train").sum() and set(chosen["models"]) == {"svm", "random_forest", "gpr", "mlp", "baseline"}
     limit = df.loc[df["split"] == "train", "抗拉强度"].quantile(0.75)
     assert f["high"]["threshold"] == pytest.approx(limit)
     top = e["实测值"] >= limit
@@ -157,29 +177,32 @@ def test_b9_homepage_wording(cli, save):
     r = train(cli, save(make_history(n_batches=12)), "抗拉强度", "--unit", "MPa")
     f = read(r)
     main = f["recommended"]
-    near, far = (m["name"] for m in f["models"] if m["name"] not in (main, "baseline"))
+    rivals = [m["name"] for m in f["models"] if m["name"] not in (main, "baseline")]
+    near, far = rivals[0], rivals[-1]
     label = {m["name"]: m["label"] for m in f["models"]}
+    LOSES = (20, 11, 30)   # 明显不如推荐模型
 
-    def says(kind, a, b, runner=near):
-        rivals = {n: dict(zip(("gap", "low", "high"), v)) for n, v in ((near, a), (far, b))}
-        f["judgement"] = {"kind": kind, "rivals": rivals, "runner": runner, "resolution": 5.0,
-                          "tied": [n for n, v in rivals.items() if v["low"] <= 0 <= v["high"]],
-                          "behind": [n for n, v in rivals.items() if v["low"] > 0],
-                          "ahead": [n for n, v in rivals.items() if v["high"] < 0]}
+    def says(kind, *gaps, runner=near):
+        spread = {n: dict(zip(("gap", "low", "high"), v)) for n, v in zip(rivals, gaps)}
+        f["judgement"] = {"kind": kind, "rivals": spread, "runner": runner, "resolution": 5.0,
+                          "tied": [n for n, v in spread.items() if v["low"] <= 0 <= v["high"]],
+                          "behind": [n for n, v in spread.items() if v["low"] > 0],
+                          "ahead": [n for n, v in spread.items() if v["high"] < 0]}
         c = report.conclusion(f)
         return c["title"].replace(" ", ""), "".join(c["paras"]).replace(" ", "")
 
     me, close, last = (label[n].replace(" ", "") for n in (main, near, far))
-    title, text = says("clear", (8, 3, 13), (20, 11, 30))
+    rest = [LOSES] * (len(rivals) - 1)
+    title, text = says("clear", (8, 3, 13), *rest)
     assert title == f"{me}更适合预测同类的新样品" and f"比{close}低8.00MPa" in text and "3.00MPa至13.0MPa" in text
-    title, text = says("tie", (2, -3, 7), (20, 11, 30))
-    assert title == f"{me}和{close}差距很小，分不出高下" and f"。{me}明显好于{last}。" in text and "它们都" not in text
-    title, text = says("tie", (-2, -7, 3), (4, -1, 9))
-    assert title.startswith("3个模型差距很小") and f"比{close}高2.00MPa" in text and "可能低3.00MPa，也可能高7.00MPa" in text
-    title, text = says("conflict", (-8, -13, -3), (4, -1, 9))
+    title, text = says("tie", (2, -3, 7), *rest)
+    assert title == f"{me}和{close}差距很小，分不出高下" and f"{me}明显好于" in text and last in text and "它们都" not in text
+    title, text = says("tie", (-2, -7, 3), *[(4, -1, 9)] * (len(rivals) - 1))
+    assert title.startswith(f"{len(rivals) + 1}个模型差距很小") and f"比{close}高2.00MPa" in text and "可能低3.00MPa，也可能高7.00MPa" in text
+    title, text = says("conflict", (-8, -13, -3), *rest)
     assert title.startswith("train和test的结论相反") and f"{close}的平均误差低8.00MPa（范围3.00MPa至13.0MPa）" in text
     next(m for m in f["models"] if m["recommended"])["versus_baseline"]["verdict"] = "none"
-    title, _ = says("unusable", (2, -3, 7), (4, -1, 9))
+    title, _ = says("unusable", (2, -3, 7), *[(4, -1, 9)] * (len(rivals) - 1))
     assert title == "暂不建议用来预测同类的新样品"
 
 

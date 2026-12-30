@@ -54,7 +54,7 @@ python "$SKILL_DIR/scripts/run.py" train --data prep/合金/clean.csv \
 | `--categorical` | 看起来像数字、实际是类别的列，如牌号 |
 | `--confirm-features` | 脚本认为可疑、但用户确认预测时已知的列 |
 | `--high` | 目标达到多少算高，默认取 train 中最高的四分之一。用户有明确要求时再填 |
-| `--models` | 默认比较 `svm`、`random_forest`、`gpr`，类别预测不含 `gpr`。用户点名其他算法时再填：`ridge`、`pls`、`tree`、`knn`、`gbdt`、`mlp`、`logistic`，`all` 为全部 |
+| `--models` | 默认比较 `svm`、`random_forest`、`gpr`、`mlp`（两层神经网络），类别预测不含 `gpr`。用户点名其他算法时再填：`ridge`、`pls`、`tree`、`knn`、`gbdt`、`logistic`，`all` 为全部 |
 | `--task` | 目标是数值还是类别，默认自动判断 |
 | `--time-budget` | 训练时间上限，默认 600 秒 |
 | `--raw`、`--prep-dir` | 原始文件（或文件夹）和整理目录。两个都给，下次遇到同类数据才能沿用代码、设置和划分 |
@@ -62,6 +62,8 @@ python "$SKILL_DIR/scripts/run.py" train --data prep/合金/clean.csv \
 | `--output-dir` | 结果目录，同一份数据请一直用同一个，这样才能记录 test 用过几次 |
 
 `--group`、`--source`、`--id`、`--time` 和 `split` 都不会当作输入。
+
+神经网络是两层隐藏层，层宽、正则强度和求解器都由交叉验证在 train 内选定，超过 2000 行时只用 adam 并让它提前停止。高斯过程超过 2000 行、SVM 超过 10000 行时自动跳过，报告会写明原因。
 
 ### 脚本自己会处理的事
 

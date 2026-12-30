@@ -72,12 +72,13 @@ class Runner:
 
 def tune(algo, p, folds, seed, runner, deadline):
     """返回最好的参数、它在各折的损失和预测。中途超时返回 None。"""
-    table, errors, unsettled, runs, guesses = np.full((len(algo.params), len(folds)), np.nan), [], 0, 0, {}
+    tried = models.grid(algo, p)
+    table, errors, unsettled, runs, guesses = np.full((len(tried), len(folds)), np.nan), [], 0, 0, {}
     for j, (fit, check) in enumerate(folds):
         if deadline is not None and time.monotonic() > deadline:
             return None
         for i, (value, error, flag, guess) in enumerate(
-                runner([(algo.name, p, p.y, params, seed, fit, check) for params in algo.params])):
+                runner([(algo.name, p, p.y, params, seed, fit, check) for params in tried])):
             table[i, j], guesses[i, j] = value, guess
             unsettled += flag
             runs += 1
@@ -86,7 +87,7 @@ def tune(algo, p, folds, seed, runner, deadline):
     if np.isnan(table).any(axis=1).all():
         raise RuntimeError(errors[0] if errors else "没有得到有效结果")
     i = int(np.argmin(np.where(np.isnan(table).any(axis=1), np.inf, np.nan_to_num(table).mean(axis=1))))
-    return {"params": algo.params[i], "folds": table[i], "unsettled": unsettled / max(runs, 1),
+    return {"params": tried[i], "tried": tried, "folds": table[i], "unsettled": unsettled / max(runs, 1),
             "held": np.concatenate([guesses[i, j] for j in range(len(folds))])}
 
 
@@ -133,7 +134,7 @@ def fit_all(algorithms, p, folds, args, folder):
             continue
         files[algo.name], held[algo.name] = file, result["held"]
         entry.update(loss=float(result["folds"].mean()), std=float(result["folds"].std(ddof=1)) if len(folds) > 1 else 0.0,
-                     params=result["params"], edge=models.at_edge(algo, result["params"]))
+                     params=result["params"], edge=models.at_edge(algo, result["params"], result["tried"]))
         if result["unsettled"] > 0.2:
             entry["note"] = "部分训练没有完全收敛，成绩可能不稳定"
     done = [e for e in board if e["status"] == "完成" and e["name"] != "baseline"]
