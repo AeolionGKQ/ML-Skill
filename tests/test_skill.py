@@ -5,7 +5,8 @@ import run
 from conftest import SKILL
 from skills_ref import validate
 
-OPTIONS = {o for a in run.build_parser()._subparsers._group_actions[0].choices["train"]._actions for o in a.option_strings}
+COMMANDS = run.build_parser()._subparsers._group_actions[0].choices
+OPTIONS = {o for name in ("inspect", "train") for a in COMMANDS[name]._actions for o in a.option_strings}
 
 
 def test_follows_the_specification():
@@ -15,7 +16,7 @@ def test_follows_the_specification():
 def test_linked_files_exist():
     text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
     links = re.findall(r"\]\(([^)]+)\)", text)
-    assert links and all((SKILL / link).is_file() for link in links)
+    assert {"references/commands.md", "references/data-prep.md"} <= set(links) and all((SKILL / link).is_file() for link in links)
 
 
 def test_documented_options_match_the_program():

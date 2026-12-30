@@ -19,6 +19,15 @@ def question(id, text, options, reason, how):
     return {"id": id, "question": text, "options": options, "reason": reason, "how": how}
 
 
+def short(value, digits=4):
+    """命令行输出只保留几位有效数字，完整数值在结果文件中。"""
+    if isinstance(value, float):
+        return float("{0:.{1}g}".format(value, digits))
+    if isinstance(value, dict):
+        return {k: short(v, digits) for k, v in value.items()}
+    return [short(v, digits) for v in value] if isinstance(value, (list, tuple)) else value
+
+
 def invalid(message):
     return Stop("invalid_config", message)
 

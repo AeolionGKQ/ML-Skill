@@ -35,7 +35,7 @@ class Parser(argparse.ArgumentParser):
 
 def build_parser():
     parser = Parser(prog="run.py", description=u"表格数据一键建模")
-    commands = parser.add_subparsers(dest="command", metavar="{train,inspect,predict}")
+    commands = parser.add_subparsers(dest="command", metavar="{inspect,train,predict}")
 
     t = commands.add_parser("train", help=u"用同一份 train 训练几个模型，在同一份 test 上比较")
     t.add_argument("--data", required=True, help=u"整理好的表，CSV 或 XLSX")
@@ -56,13 +56,19 @@ def build_parser():
     t.add_argument("--unit", default="", help=u"目标的单位，用于报告")
     t.add_argument("--high", type=float, metavar="VALUE", help=u"目标达到多少算高，默认取 train 中最高的四分之一")
     t.add_argument("--time-budget", type=float, default=600, metavar="SECONDS", help=u"训练时间上限，默认 600 秒")
-    t.add_argument("--raw", nargs="+", action="extend", default=[], metavar="FILE", help=u"原始数据文件，用于记录来源")
-    t.add_argument("--prep-dir", help=u"整理目录，会复制到结果中")
+    t.add_argument("--confirm-scale", nargs="+", action="extend", default=[], metavar="COL",
+                   help=u"数值大小和上次差很多，已经由用户确认过的列")
+    t.add_argument("--raw", nargs="+", action="extend", default=[], metavar="PATH",
+                   help=u"原始数据文件或文件夹，用于记录来源和识别同类数据")
+    t.add_argument("--prep-dir", help=u"整理目录，会复制到结果中。训练成功后在里面记下设置和划分，供下次沿用")
     t.add_argument("--output-dir", default="runs", help=u"结果目录，默认为当前目录下的 runs")
     t.add_argument("--seed", type=int, default=42)
     t.add_argument("--jobs", type=int, default=0, help=u"并行进程数，默认自动")
 
-    commands.add_parser("inspect", help=u"查看数据（尚未提供）")
+    i = commands.add_parser("inspect", help=u"查看原始数据，并找出能沿用的整理代码")
+    i.add_argument("paths", nargs="+", metavar="PATH", help=u"数据文件、文件夹或 ZIP 压缩包，可以给多个")
+    i.add_argument("--unpack-dir", default="unpacked", help=u"压缩包解到哪里，默认为当前目录下的 unpacked")
+    i.add_argument("--prep-root", default="prep", help=u"在哪里找以前的整理代码，默认为当前目录下的 prep")
     commands.add_parser("predict", help=u"预测新样品（尚未提供）")
     return parser
 
@@ -102,12 +108,31 @@ def dispatch(argv):
             MIN_PYTHON[0], MIN_PYTHON[1], sys.version_info[0], sys.version_info[1]))
     args = build_parser().parse_args(argv)
     if args.command is None:
-        raise invalid(u"没有指定命令。目前可用的命令是 train。")
-    if args.command in ("inspect", "predict"):
-        raise Stop("error", u"{0} 命令尚未提供，目前只能使用 train。".format(args.command))
+        raise invalid(u"没有指定命令。可用的命令是 inspect 和 train。")
+    if args.command == "predict":
+        raise Stop("error", u"predict 命令尚未提供。")
     check_environment()
+    if args.command == "inspect":
+        import reuse
+        return reuse.inspect(args, SKILL_DIR)
     import train
     return train.run(args, argv, SKILL_DIR)
+
+
+def to_json(value, indent=0, width=300):
+    """短的内容写在一行，长的才展开，方便阅读也节省篇幅。"""
+    line = json.dumps(value, ensure_ascii=False)
+    if not isinstance(value, (dict, list)) or not value or (indent and len(line) + indent <= width):
+        return line
+    if isinstance(value, list) and not any(isinstance(v, (dict, list)) for v in value) and max(len(str(v)) for v in value) <= 40:
+        return line
+    pad = u" " * (indent + 2)
+    if isinstance(value, dict):
+        items = [u"{0}: {1}".format(json.dumps(str(k), ensure_ascii=False), to_json(v, indent + 2, width)) for k, v in value.items()]
+    else:
+        items = [to_json(v, indent + 2, width) for v in value]
+    ends = u"{}" if isinstance(value, dict) else u"[]"
+    return ends[0] + u"\n" + u",\n".join(pad + i for i in items) + u"\n" + u" " * indent + ends[1]
 
 
 def main(argv):
@@ -130,8 +155,7 @@ def main(argv):
         traceback.print_exc(file=sys.stderr)
         result.update(message=u"运行出错：{0}: {1}".format(type(exc).__name__, exc))
         result.update(getattr(exc, "run", {}))
-    json.dump(result, out, ensure_ascii=False, indent=2)
-    out.write("\n")
+    out.write(to_json(result) + u"\n")
     out.flush()
     return EXIT_CODES[result["status"]]
 

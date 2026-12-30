@@ -20,8 +20,10 @@ import evaluate
 import guards
 import models
 import report
+import reuse
 import validation
-from contract import Stop, invalid
+from contract import Stop, ask, invalid, short
+from data_overview import sha256
 
 PACKAGES = ["scikit-learn", "numpy", "scipy", "pandas", "joblib", "threadpoolctl", "openpyxl", "Jinja2"]
 
@@ -137,14 +139,6 @@ def fit_all(algorithms, p, folds, args, folder):
 
 # ---------------------------------------------------------------- 保存
 
-def sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def write_json(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
 
@@ -166,10 +160,33 @@ def check_locations(args, skill_dir):
             raise invalid(f"找不到整理目录：{args.prep_dir}")
         if prep == output or prep in output.parents:
             raise invalid("整理目录不能包含结果目录，请单独建一个子目录存放整理代码，如 prep/tensile。")
-    for raw in args.raw:
-        if not Path(raw).is_file():
-            raise invalid(f"找不到原始数据文件：{raw}")
-    return output, prep
+        if skill == prep or skill in prep.parents or prep in skill.parents:
+            raise invalid("整理目录不能和 Skill 安装目录重叠，请在自己的工作目录单独建一个，如 prep/tensile。")
+    raw = []
+    for given in map(Path, args.raw):
+        if not given.exists():
+            raise invalid(f"找不到原始数据：{given}")
+        raw += sorted(f for f in given.rglob("*") if f.is_file()) if given.is_dir() else [given]
+    return output, prep, raw
+
+
+def same_kind_before(p, args, prep):
+    """认出原始数据的特征，并和这个整理目录上次训练时核对。返回 (特征, 没认出的原因, 是否沿用)。"""
+    seen, why = None, "训练时要同时给出 --raw 和 --prep-dir，下次才能沿用整理代码"
+    if args.raw and prep:
+        try:
+            seen = reuse.scan(args.raw, prep)
+        except Exception as exc:  # 只影响下次能否认出同类数据，不影响这次训练
+            why = f"读取原始文件时出错：{exc}"
+            log(why)
+    odd = reuse.check_raw(prep, seen, args) if seen else {}
+    if odd:
+        raise ask(f"原始数据中有 {len(odd)} 列的数值大小和以前的同类数据差很多，可能换了单位：{'、'.join(odd)}。请先问用户。",
+                  *[reuse.ask_scale(c, text) for c, text in odd.items()])
+    old = reuse.load(prep) if prep else None
+    if old:
+        reuse.check(old, p, args)
+    return seen, why, reuse.describe(old, seen, prep)
 
 
 def fingerprint(*columns):
@@ -223,13 +240,14 @@ def run(args, argv, skill_dir):
         raise invalid("--time-budget 必须大于 0。")
     if not 0 <= args.seed < 2**32 - 1:
         raise invalid("--seed 必须是非负整数。")
-    output, prep = check_locations(args, skill_dir)
+    output, prep, raw = check_locations(args, skill_dir)
     log("检查数据 …")
     p = guards.build_problem(args)
     if args.high is not None and (p.task != "regression" or not np.isfinite(args.high)):
         raise invalid("--high 只用于数值预测，而且必须是一个数。")
     algorithms, hints = models.choose(p.task, args.models)
     p.notes.extend(hints)
+    seen, why, reused = same_kind_before(p, args, prep)
     train = p.part(~p.test)
     folds = validation.train_folds(train, args.seed)
     split = {**validation.describe(p), "target": p.target, "data_sha256": fingerprint(p.row_id, p.y),
@@ -253,7 +271,7 @@ def run(args, argv, skill_dir):
         "run_id": run_id, "status": "running", "started": started.isoformat(timespec="seconds"),
         "command": ["run.py", *argv], "options": vars(args), "seed": args.seed,
         "data": {"path": str(Path(args.data).resolve()), "sha256": sha256(args.data)},
-        "raw": [{"path": str(Path(r).resolve()), "sha256": sha256(r)} for r in args.raw],
+        "raw": [{"path": str(r.resolve()), "sha256": sha256(r)} for r in raw], "reused_prep": reused,
         "python": platform.python_version(), "platform": platform.platform(), "packages": versions(),
         "split": split,
     }
@@ -267,6 +285,12 @@ def run(args, argv, skill_dir):
         raise
     record.update(status="completed", seconds=round((datetime.now() - started).total_seconds(), 1))
     write_json(folder / "reproduce" / "run.json", record)
+    if seen:
+        try:
+            reuse.save(prep, args, p, seen, run_id, split["scope"], folder / "report.html")
+        except OSError as exc:
+            seen, why = None, f"无法写入整理目录：{exc}"
+    summary["saved_for_reuse"] = str(prep) if seen else f"没有保存。{why}。"
     log("完成")
     return {"status": "completed", **place, "message": summary.pop("message"), "questions": [], "summary": summary}
 
@@ -342,15 +366,6 @@ def _train(args, p, train, algorithms, folds, split, folder, prep, run_id):
         "dropped_columns": p.dropped, "notes": facts["alerts"] + facts["notes"],
         "report": str(folder / "report.html"), "predictions": str(folder / "test_predictions.csv"), "models_dir": str(folder / "models"),
     })
-
-
-def short(value):
-    """命令行输出保留四位有效数字，完整数值在 comparison.json 中。"""
-    if isinstance(value, float):
-        return float(f"{value:.4g}")
-    if isinstance(value, dict):
-        return {k: short(v) for k, v in value.items()}
-    return [short(v) for v in value] if isinstance(value, list) else value
 
 
 def _describe_models(folder, train, p, board, recommended, split, run_id):

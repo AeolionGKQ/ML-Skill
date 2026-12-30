@@ -298,7 +298,7 @@ def test_a14_statuses_and_exit_codes(cli, save):
         lambda: cli("train", "--data", "没有这个文件.csv", "--target", "x"), lambda: cli("train", "--no-such-option"),
         lambda: cli(), lambda: cli("train", "--data", path))
     ask = results[-1]
-    expected = [("completed", 0), ("error", 1), ("error", 1), ("invalid_config", 2), ("invalid_config", 2),
+    expected = [("completed", 0), ("error", 1), ("invalid_config", 2), ("invalid_config", 2), ("invalid_config", 2),
                 ("invalid_config", 2), ("needs_input", 3)]
     for r, (status, code) in zip(results, expected):
         assert (r["status"], r.code) == (status, code)

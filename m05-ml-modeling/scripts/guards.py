@@ -27,7 +27,7 @@ MIN_PER_CLASS = 5          # 每个类别至少要有的独立样品数
 UNEVEN = 0.25              # train 与 test 的目标值分布相差超过它就提醒
 
 MISSING = {"", "na", "n/a", "nan", "null", "none", "-", "—", "–", "/"}
-BATCH_HINT = re.compile(r"配方|批次|批号|炉号|炉次|文献|batch|\blot\b|heat_?(no|id)|\bdoi\b", re.I)
+BATCH_HINT = re.compile(r"配方|批次|批号|炉号|炉次|炉批|文献|batch|\blot\b|heat_?(no|id)|\bdoi\b", re.I)
 
 
 @dataclass
@@ -91,7 +91,8 @@ def check_archive(path):
         raise invalid(f"{path.name} 解开后过大（上限 {MAX_ENTRIES} 个文件、合计 {MAX_UNPACKED_MB} MB），已停止读取。")
 
 
-def _read_csv(path):
+def decode(path):
+    """读出文字，自动识别常见编码。"""
     raw = path.read_bytes()
     encodings = ["utf-16"] if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else ["utf-8-sig", "gb18030"]
     for encoding in encodings:
@@ -104,6 +105,11 @@ def _read_csv(path):
         raise invalid(f"无法识别 {path.name} 的文字编码，请另存为 UTF-8 编码的 CSV。")
     if not text.strip():
         raise invalid(f"{path.name} 是空文件。")
+    return text
+
+
+def _read_csv(path):
+    text = decode(path)
     first = next(csv.reader(io.StringIO(text)), [])
     header_line = text.lstrip().splitlines()[0]
     sep = "," if len(first) > 1 else max(",\t;", key=header_line.count)
@@ -540,7 +546,9 @@ def build_problem(args):
         hints = [c for c in df.columns if BATCH_HINT.search(c) and c not in (args.target, args.source) and df[c].nunique() > 1]
         if hints:
             notes.append(f"数据里有“{hints[0]}”列，但这次没有用 --group 说明它不能拆开。如果要预测新的{hints[0]}，"
-                         f"应按{hints[0]}划分，并加 --group {hints[0]} 重跑。")
+                         f"应按{hints[0]}划分，并加 --group {hints[0]} 重跑。"
+                         + (f"它现在还被当作输入，但新样品会有新的{hints[0]}，模型没见过。只是编号时，应加 --exclude {hints[0]} 重跑。"
+                            if hints[0] in problem.X.columns else ""))
     return problem
 
 
