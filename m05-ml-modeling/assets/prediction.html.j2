@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ f.target }}：新样品预测报告</title>
+<style>
+{% include "style.css" %}
+</style>
+</head>
+<body>
+<main>
+{% import "parts.html.j2" as part with context %}
+<section class="lead">
+  <div class="title">
+    {{ part.icon(c.icon) }}
+    <h1>{{ c.title }}</h1>
+  </div>
+  {% for p in c.paras %}<p>{{ p }}</p>{% endfor %}
+  <ul class="points">{% for a, b in c.points %}<li><b>{{ a }}</b>{{ b }}</li>{% endfor %}</ul>
+  <p class="meta" style="margin:0">{% if f.known.blocks == f.known.rows %}模型用 {{ f.known.rows | count }} 行已有数据训练。{% else %}模型用 {{ f.known.blocks | count }} 个{{ f.known.block_name }}、{{ f.known.rows | count }} 行已有数据训练。{% endif %}{ now }</p>
+</section>
+<noscript><section><p>图表需要浏览器允许运行脚本。文字和表格版见同一文件夹的 report.md。</p></section></noscript>
+
+{% if regression %}
+<section>
+  <h2>每个新样品的预测</h2>
+  <p class="hint">圆点是预测值{{ "（" ~ f.unit ~ "）" if f.unit }}，横线是范围，越短越有把握。{% if f.careful %}橙色空心的要谨慎使用。{% endif %}{% if f.checked %}黑色菱形是实测值。{% endif %}把鼠标移到某一行，可以看原因和最像的已有样品。</p>
+  <div class="controls"><div class="seg" id="forecast-sort"></div>{% if f.careful and f.careful < f.rows | length %}<div class="seg" id="forecast-only"></div>{% endif %}</div>
+  <div class="chart" id="forecast"></div>
+  <button type="button" class="more" id="forecast-more" hidden></button>
+</section>
+{% endif %}
+
+<section>
+  <h2>逐个查看</h2>
+  <p class="hint">点列名可以排序。{% if f.other_models %}{{ (f.other_models | join("、") ~ "的预测") | spaced }}也列在表里，几个模型接近时更可信。{% endif %}</p>
+  <div class="controls"><label>查找 <input type="search" id="forecast-find" placeholder="样品、原因或已有样品"></label></div>
+  <div class="scroll" id="forecast-table"></div>
+</section>
+
+{% if f.checked %}
+<section>
+  <h2>和实测值对照</h2>
+  <p class="hint">有 {{ f.checked.rows | count }} 个新样品已有实测{{ "值" if regression else "结果" }}。它们没有参与预测，只用来核对。</p>
+  <div class="scroll"><table>
+    {{ part.table_head(["模型", "这批新样品的" ~ ("平均误差" if regression else "正确率"), "训练报告中的" ~ ("平均误差" if regression else "正确率")]) }}
+    <tbody>{% for m in f.checked.models %}<tr><td><span class="name">{{ m.label }}</span>{% if m.chosen %}<span class="pick">本次使用</span>{% endif %}</td><td class="n">{{ (m.now | num) if regression else (m.now | pct) }}</td><td class="n">{{ (m.report | num) if regression else (m.report | pct) }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% if f.checked.fine.rows and f.checked.careful.rows %}<p style="margin-top:12px">可参考的 {{ f.checked.fine.rows | count }} 个，{{ "平均误差 " ~ num(f.checked.fine.score) if regression else "正确率 " ~ pct(f.checked.fine.score) }}；要谨慎的 {{ f.checked.careful.rows | count }} 个，{{ "平均误差 " ~ num(f.checked.careful.score) if regression else "正确率 " ~ pct(f.checked.careful.score) }}。</p>{% endif %}
+</section>
+{% endif %}
+
+<section>
+  <h2>使用前请注意</h2>
+  <ul>{% for item in c.cautions %}<li>{{ item }}</li>{% endfor %}</ul>
+  <h3>下一步</h3>
+  <ul>{% for s in c.steps %}<li>{{ s }}</li>{% endfor %}</ul>
+</section>
+
+<section>
+  <h2>技术附录</h2>
+  <dl>
+    <dt>用的模型</dt><dd>{{ f.model }}，来自 {{ f.trained_in }}，用全部 {{ f.known.rows | count }} 行已有数据训练</dd>
+    <dt>使用的输入</dt><dd>{{ f.features | join("、") }}</dd>
+    {% if f.ignored %}<dt>没有用到的列</dt><dd>{{ f.ignored | join("、") }}</dd>{% endif %}
+    {% if regression %}<dt>范围怎么来的</dt><dd>找出以前预测值相近的一批旧样品，看它们的实测值离预测有多远，取中间 {{ f.level | pct }}。{% if f.test_covered is not none %}在 test 上检验，{{ f.test_covered | pct }} 落在范围内{% endif %}</dd>
+    {% else %}<dt>以往正确率</dt><dd>在模型没见过的旧样品中，判断为同一类、且几个模型意见同样一致（或不一致）时，有多少是对的</dd>{% endif %}
+    <dt>谨慎的标准</dt><dd>输入超出已有数据的范围、有没见过的类别、缺少常有的输入、和已有样品都不像，或另一个模型的预测{{ "落在范围之外" if regression else "不同" }}</dd>
+    <dt>运行编号</dt><dd>{{ f.run_id }}</dd>
+  </dl>
+  <p class="hint" style="margin-top:16px">同一文件夹中，report.md 是这份报告的文字版，predictions.csv 是全部结果和输入，可以用 Excel 打开。</p>
+</section>
+</main>
+<div id="tip" role="status"></div>
+<script type="application/json" id="data">{{ data }}</script>
+<script>
+{% include "charts.js" %}
+</script>
+</body>
+</html>

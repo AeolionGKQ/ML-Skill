@@ -1,0 +1,71 @@
+# {{ c.title }}
+
+{% for p in c.paras %}
+{{ p }}
+
+{% endfor %}
+{% for a, b in c.points %}
+- **{{ a }}**：{{ b }}
+{% endfor %}
+
+{% if f.known.blocks == f.known.rows %}模型用 {{ f.known.rows | count }} 行已有数据训练。{% else %}模型用 {{ f.known.blocks | count }} 个{{ f.known.block_name }}、{{ f.known.rows | count }} 行已有数据训练。{% endif %}{ now }。带图表的版本见同一文件夹的 `report.html`。
+
+## 每个新样品的预测
+
+{% if regression %}
+| {{ f.id_name | cell }} | 预测{{ "（" ~ f.unit ~ "）" if f.unit }} | 范围 |{% if f.checked %} 实测 |{% endif %} 使用建议 | 要留意什么 | 最像的已有样品 |
+| --- | ---: | ---: |{% if f.checked %} ---: |{% endif %} --- | --- | --- |
+{% for r in f.rows[:50] %}
+| {{ r.name | cell }} | {{ r.pred | num(4) }} | {{ r.low | num }} 至 {{ r.high | num }} |{% if f.checked %} {{ r.actual | num(4) }} |{% endif %} {{ r.advice }} | {{ r.reasons | map(attribute=1) | join("；") | cell }} | {{ r.like | cell }}（实测 {{ r.like_actual | num(4) }}） |
+{% endfor %}
+{% else %}
+| {{ f.id_name | cell }} | 判断 | 以往这样判断时的正确率 |{% if f.checked %} 实测 |{% endif %} 使用建议 | 要留意什么 | 最像的已有样品 |
+| --- | --- | ---: |{% if f.checked %} --- |{% endif %} --- | --- | --- |
+{% for r in f.rows[:50] %}
+| {{ r.name | cell }} | {{ r.pred | cell }} | {{ r.share | pct }} |{% if f.checked %} {{ r.actual if r.actual is not none else "—" }} |{% endif %} {{ r.advice }} | {{ r.reasons | map(attribute=1) | join("；") | cell }} | {{ r.like | cell }}（实测 {{ r.like_actual | cell }}） |
+{% endfor %}
+{% endif %}
+{% if f.rows | length > 50 %}
+
+这里只列出前 50 个，全部 {{ f.rows | length }} 个见 `predictions.csv`。
+{% endif %}
+
+{% if f.checked %}
+## 和实测值对照
+
+有 {{ f.checked.rows | count }} 个新样品已有实测{{ "值" if regression else "结果" }}。它们没有参与预测，只用来核对。
+
+| 模型 | 这批新样品的{{ "平均误差" if regression else "正确率" }} | 训练报告中的{{ "平均误差" if regression else "正确率" }} |
+| --- | ---: | ---: |
+{% for m in f.checked.models %}
+| {{ m.label }}{{ "（本次使用）" if m.chosen }} | {{ (m.now | num) if regression else (m.now | pct) }} | {{ (m.report | num) if regression else (m.report | pct) }} |
+{% endfor %}
+
+{% endif %}
+## 使用前请注意
+
+{% for item in c.cautions %}
+- {{ item }}
+{% endfor %}
+
+## 下一步
+
+{% for s in c.steps %}
+- {{ s }}
+{% endfor %}
+
+## 技术附录
+
+- **用的模型**：{{ f.model }}，来自 `{{ f.trained_in }}`，用全部 {{ f.known.rows | count }} 行已有数据训练
+- **使用的输入**：{{ f.features | join("、") }}
+{% if f.ignored %}
+- **没有用到的列**：{{ f.ignored | join("、") }}
+{% endif %}
+{% if regression %}
+- **范围怎么来的**：找出以前预测值相近的一批旧样品，看它们的实测值离预测有多远，取中间 {{ f.level | pct }}。{% if f.test_covered is not none %}在 test 上检验，{{ f.test_covered | pct }} 落在范围内。{% endif %}
+
+{% else %}
+- **以往正确率**：在模型没见过的旧样品中，判断为同一类、且几个模型意见同样一致（或不一致）时，有多少是对的
+{% endif %}
+- **全部结果和输入**：`predictions.csv`
+- **运行编号**：{{ f.run_id }}

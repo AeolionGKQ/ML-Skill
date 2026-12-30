@@ -1,4 +1,4 @@
-"""一键训练：检查 → 在 train 内调参并定下推荐模型 → 所有模型预测同一份 test → 比较 → 报告。"""
+"""一键训练：检查 → 在 train 内调参并定下推荐模型 → 所有模型预测同一份 test → 比较 → 用全部数据重新训练 → 报告。"""
 import hashlib
 import json
 import os
@@ -16,6 +16,7 @@ import joblib
 import numpy as np
 import pandas as pd
 
+import calibrate
 import evaluate
 import guards
 import models
@@ -35,17 +36,19 @@ def log(text):
 # ---------------------------------------------------------------- 只用 train 的部分
 
 def fit_and_score(name, p, y, params, seed, train, test):
-    """训练一折并返回损失。单个参数失败不影响其他参数。"""
+    """训练一折，返回损失和预测。单个参数失败不影响其他参数。"""
+    guess = None
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
             model = models.build(name, p, params, seed).fit(p.X.iloc[train], y[train])
-            value = evaluate.loss(y[test], np.ravel(model.predict(p.X.iloc[test])), p.task)
+            guess = np.ravel(model.predict(p.X.iloc[test]))
+            value = evaluate.loss(y[test], guess, p.task)
             error = None if np.isfinite(value) else "预测结果不是有效数值"
         except Exception as exc:  # 任何算法错误都记录下来，继续跑其他算法
             value, error = np.nan, f"{type(exc).__name__}: {exc}"
     unsettled = any("converge" in str(w.message).lower() for w in caught)
-    return (value if error is None else np.nan), error, unsettled
+    return (value if error is None else np.nan), error, unsettled, guess
 
 
 class Runner:
@@ -68,14 +71,14 @@ class Runner:
 
 
 def tune(algo, p, folds, seed, runner, deadline):
-    """返回最好的参数和它在各折的损失。中途超时返回 None。"""
-    table, errors, unsettled, runs = np.full((len(algo.params), len(folds)), np.nan), [], 0, 0
+    """返回最好的参数、它在各折的损失和预测。中途超时返回 None。"""
+    table, errors, unsettled, runs, guesses = np.full((len(algo.params), len(folds)), np.nan), [], 0, 0, {}
     for j, (fit, check) in enumerate(folds):
         if deadline is not None and time.monotonic() > deadline:
             return None
-        for i, (value, error, flag) in enumerate(
+        for i, (value, error, flag, guess) in enumerate(
                 runner([(algo.name, p, p.y, params, seed, fit, check) for params in algo.params])):
-            table[i, j] = value
+            table[i, j], guesses[i, j] = value, guess
             unsettled += flag
             runs += 1
             if error:
@@ -83,14 +86,18 @@ def tune(algo, p, folds, seed, runner, deadline):
     if np.isnan(table).any(axis=1).all():
         raise RuntimeError(errors[0] if errors else "没有得到有效结果")
     i = int(np.argmin(np.where(np.isnan(table).any(axis=1), np.inf, np.nan_to_num(table).mean(axis=1))))
-    return {"params": algo.params[i], "folds": table[i], "unsettled": unsettled / max(runs, 1)}
+    return {"params": algo.params[i], "folds": table[i], "unsettled": unsettled / max(runs, 1),
+            "held": np.concatenate([guesses[i, j] for j in range(len(folds))])}
 
 
 def fit_all(algorithms, p, folds, args, folder):
-    """为每个候选模型调参，再用全部 train 重新训练并保存。p 只含 train 的行。"""
+    """为每个候选模型调参，再用全部 train 重新训练并保存。p 只含 train 的行。
+
+    held 是各模型在交叉验证中对没见过的行的预测，按折的先后排列。
+    """
     runner = Runner(args.jobs)
     deadline = time.monotonic() + args.time_budget
-    board, files = [], {}
+    board, files, held = [], {}, {}
     for algo in [*algorithms, models.BASELINE]:
         entry = {"name": algo.name, "label": algo.label, "plain": algo.plain, "status": "完成",
                  "note": "", "seconds": 0.0, "loss": None, "std": None, "params": {}, "edge": []}
@@ -124,7 +131,7 @@ def fit_all(algorithms, p, folds, args, folder):
         if result is None:
             entry.update(status="超时", note=f"训练时间达到上限 {args.time_budget:g} 秒，没有跑完")
             continue
-        files[algo.name] = file
+        files[algo.name], held[algo.name] = file, result["held"]
         entry.update(loss=float(result["folds"].mean()), std=float(result["folds"].std(ddof=1)) if len(folds) > 1 else 0.0,
                      params=result["params"], edge=models.at_edge(algo, result["params"]))
         if result["unsettled"] > 0.2:
@@ -134,7 +141,7 @@ def fit_all(algorithms, p, folds, args, folder):
         raise Stop("error", f"没有模型成功完成训练。{'；'.join(e['label'] + '：' + e['note'] for e in board if e['note'])}")
     if "baseline" not in files:
         raise Stop("error", f"基线训练失败：{board[-1]['note']}")
-    return board, files, min(done, key=lambda e: e["loss"])
+    return board, files, held, min(done, key=lambda e: e["loss"])
 
 
 # ---------------------------------------------------------------- 保存
@@ -211,13 +218,16 @@ def earlier_runs(output, target, data, test):
 
 
 def feature_ranges(p):
-    """保存训练数据的范围，以后预测时用来提示超出范围的样品。"""
+    """已有数据的范围，预测时用来提示超出范围的样品。"""
     rows = []
     for c in p.X.columns:
         col = p.X[c]
         info = {"name": c, "missing_in_training": int(col.isna().sum())}
         if c in p.numeric:
-            info.update(kind="numeric", min=float(col.min()), max=float(col.max()))
+            size = col.abs()[col.abs() > 0]  # 元素含量常有很多 0，量级只看不为 0 的
+            info.update(kind="numeric", min=float(col.min()), max=float(col.max()),
+                        smallest=float(size.min()) if len(size) else 0.0, typical=float(size.median()) if len(size) else 0.0,
+                        largest=float(size.max()) if len(size) else 0.0)
         else:
             info.update(kind="categorical", categories=sorted(col.dropna().unique().tolist()))
         rows.append(info)
@@ -296,7 +306,7 @@ def run(args, argv, skill_dir):
 
 
 def _train(args, p, train, algorithms, folds, split, folder, prep, run_id):
-    board, files, best = fit_all(algorithms, train, folds, args, folder / "models")
+    board, files, held, best = fit_all(algorithms, train, folds, args, folder / "models")
     recommended = best["name"]
     write_json(folder / "selection.json", {
         "note": "在预测 test 之前写入，之后没有改动。", "written": datetime.now().isoformat(timespec="milliseconds"),
@@ -320,6 +330,7 @@ def _train(args, p, train, algorithms, folds, split, folder, prep, run_id):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         facts["importance"] = evaluate.importance(loaded[recommended], test, args.seed)
+        facts["effects"] = evaluate.effects(loaded[recommended], train, facts["importance"], args.seed)
     main = next(m for m in facts["models"] if m["name"] == recommended)
     warning = evaluate.too_good(main["test"], facts["importance"], p.close, p.confirmed, p.task)
     if warning:
@@ -343,10 +354,13 @@ def _train(args, p, train, algorithms, folds, split, folder, prep, run_id):
     if prep:
         shutil.copytree(prep, folder / "reproduce" / "prep", ignore=shutil.ignore_patterns("__pycache__"))
 
+    log("用全部数据重新训练，供预测新样品使用 …")
+    facts["final"] = fit_final(args, p, board, facts, folds, held, predictions, folder)
+
     log("生成报告 …")
     facts["conclusion"] = report.conclusion(facts)
     write_json(folder / "comparison.json", facts)
-    report.write(folder / "report.html", facts, test, predictions, args)
+    report.write(folder, facts, test, train, predictions, args, prep)
     j, by_label = facts["judgement"], {m["name"]: m["label"] for m in facts["models"]}
     if facts["high"]:
         facts["high"] = {k: v for k, v in facts["high"].items() if k != "models"} | {
@@ -364,20 +378,70 @@ def _train(args, p, train, algorithms, folds, split, folder, prep, run_id):
         "split": {k: split[k] for k in ("train", "test", "used_before", "other_splits")},
         "unfinished": [{"algorithm": e["label"], "status": e["status"], "reason": e["note"]} for e in board if e["status"] != "完成"],
         "dropped_columns": p.dropped, "notes": facts["alerts"] + facts["notes"],
-        "report": str(folder / "report.html"), "predictions": str(folder / "test_predictions.csv"), "models_dir": str(folder / "models"),
+        "report": str(folder / "report.html"), "report_md": str(folder / "report.md"),
+        "next": f"预测新样品：run.py predict --run {folder.as_posix()} --data 新样品.csv", "predictions": str(folder / "test_predictions.csv"), "models_dir": str(folder / "models"),
     })
 
 
 def _describe_models(folder, train, p, board, recommended, split, run_id):
     write_json(folder / "models" / "manifest.json", {
         "run_id": run_id, "created": datetime.now().isoformat(timespec="seconds"), "recommended": recommended,
-        "note": "都只用 train 训练，可以重新算出报告中的成绩。",
+        "note": "models 里的模型都只用 train 训练，可以重新算出报告中的成绩。预测新样品用 final 里的，见 final/final.json。",
         "models": [{"name": e["name"], "label": e["label"], "file": f"{e['name']}.joblib", "params": e["params"],
                     "sha256": sha256(folder / "models" / f"{e['name']}.joblib")} for e in board if e["loss"] is not None],
         "task": p.task, "target": p.target, "unit": p.unit,
         "classes": sorted(np.unique(train.y).tolist()) if p.task == "classification" else None,
-        "features": feature_ranges(train), "training_rows": len(train.y), "scope": split["scope"],
+        "inputs": list(train.X.columns), "training_rows": len(train.y), "scope": split["scope"],
         "python": platform.python_version(), "packages": versions()})
+
+
+# ---------------------------------------------------------------- 供预测新样品使用的模型
+
+def fit_final(args, p, board, facts, folds, held, predictions, folder):
+    """成绩已经算完，用同样的算法和参数、全部数据重新训练，预测新样品时用。同时存下估计误差范围所需的旧预测。"""
+    place = folder / "models" / "final"
+    place.mkdir()
+    train_rows, test_rows = np.flatnonzero(~p.test), np.flatnonzero(p.test)
+    rows = np.concatenate([*(train_rows[check] for _, check in folds), test_rows])
+    seen = pd.DataFrame({"row_id": p.row_id[rows], "分组": p.block_labels[rows], "来自": np.where(p.test[rows], "test", "交叉验证"),
+                         "实测值": p.y[rows]})
+    kept, started, order = [], time.monotonic(), [m["name"] for m in facts["models"] if m["name"] != "baseline"]
+    entries = {e["name"]: e for e in board}
+    for name in sorted(order, key=lambda n: n != facts["recommended"]):
+        if kept and time.monotonic() - started > args.time_budget:
+            log(f"{entries[name]['label']}没有用全部数据重新训练：已达到时间上限")
+            continue
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            model = models.build(name, p, entries[name]["params"], args.seed).fit(p.X, p.y)
+        joblib.dump(model, place / f"{name}.joblib", compress=3)
+        old = np.concatenate([held[name], predictions[name]])
+        seen[entries[name]["label"]] = old.astype(str) if p.task == "classification" else old
+        kept.append({"name": name, "label": entries[name]["label"], "file": f"{name}.joblib", "params": entries[name]["params"],
+                     "sha256": sha256(place / f"{name}.joblib"), "check": np.ravel(model.predict(p.X.head(20))).tolist()})
+        if name == facts["recommended"]:
+            prepared = model.named_steps["prepare"].transform(p.X)
+    write_csv(place / "seen.csv", seen)
+    known = pd.DataFrame({"row_id": p.row_id, "分组": p.block_labels, "实测值": p.y})
+    known.to_csv(place / "known.csv", index=False, encoding="utf-8-sig")
+    p.X.to_csv(place / "inputs.csv", index=False, encoding="utf-8-sig")
+    info = {
+        "note": "用全部数据（train 和 test）重新训练，只用来预测新样品。报告中的成绩来自只用 train 训练的模型。",
+        "recommended": facts["recommended"], "task": p.task, "target": p.target, "unit": p.unit, "rows": len(p.y), "blocks": p.n_blocks,
+        "block_name": p.block_name, "group": args.group, "id": args.id, "source": args.source, "time": args.time,
+        "not_inputs": sorted({*args.exclude, args.split}), "models": kept, "features": feature_ranges(p),
+        "usual_distance": calibrate.usual_distance(prepared, p.blocks, args.seed),
+        "nonnegative": bool(p.task == "regression" and p.y.min() >= 0),
+        "files": {f: sha256(place / f) for f in ("seen.csv", "known.csv", "inputs.csv")}, "level": calibrate.LEVEL}
+    if p.task == "regression":
+        info.update(low=float(p.y.min()), high=float(p.y.max()))
+        # 只用交叉验证的误差估计范围，看 test 有多少落在里面，检验这个范围可不可信
+        main = facts["recommended"]
+        low, high = calibrate.spans(predictions[main], held[main], p.y[rows][:len(held[main])])
+        info["test_covered"], info["test_width"] = calibrate.covered(p.y[p.test], low, high), float(np.median(high - low))
+    write_json(place / "final.json", info)
+    return {k: info[k] for k in ("rows", "blocks", "level")} | {
+        "models": [m["label"] for m in kept], "test_covered": info.get("test_covered"), "test_width": info.get("test_width")}
 
 
 def _compare(args, p, train, test, board, predictions, recommended, split, run_id):

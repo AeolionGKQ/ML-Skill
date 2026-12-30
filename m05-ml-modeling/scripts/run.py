@@ -69,7 +69,16 @@ def build_parser():
     i.add_argument("paths", nargs="+", metavar="PATH", help=u"数据文件、文件夹或 ZIP 压缩包，可以给多个")
     i.add_argument("--unpack-dir", default="unpacked", help=u"压缩包解到哪里，默认为当前目录下的 unpacked")
     i.add_argument("--prep-root", default="prep", help=u"在哪里找以前的整理代码，默认为当前目录下的 prep")
-    commands.add_parser("predict", help=u"预测新样品（尚未提供）")
+
+    n = commands.add_parser("predict", help=u"用训练好的模型预测新样品")
+    n.add_argument("--run", metavar="DIR", help=u"训练结果文件夹，如 runs/20261230-120000-ab12")
+    n.add_argument("--data", required=True, help=u"新样品的表，CSV 或 XLSX，列名和训练时一致")
+    n.add_argument("--id", help=u"用来称呼新样品的列，不填时自动找")
+    n.add_argument("--model", metavar="NAME", help=u"改用这次训练中的另一个模型，默认用推荐模型")
+    n.add_argument("--confirm-scale", nargs="+", action="extend", default=[], metavar="COL",
+                   help=u"数值大小和已有数据差很多，已经由用户确认过的列")
+    n.add_argument("--trust-model", action="store_true", help=u"模型不在当前目录的 runs 里，但用户已确认来源可信")
+    n.add_argument("--output-dir", default="predictions", help=u"结果目录，默认为当前目录下的 predictions")
     return parser
 
 
@@ -108,13 +117,14 @@ def dispatch(argv):
             MIN_PYTHON[0], MIN_PYTHON[1], sys.version_info[0], sys.version_info[1]))
     args = build_parser().parse_args(argv)
     if args.command is None:
-        raise invalid(u"没有指定命令。可用的命令是 inspect 和 train。")
-    if args.command == "predict":
-        raise Stop("error", u"predict 命令尚未提供。")
+        raise invalid(u"没有指定命令。可用的命令是 inspect、train 和 predict。")
     check_environment()
     if args.command == "inspect":
         import reuse
         return reuse.inspect(args, SKILL_DIR)
+    if args.command == "predict":
+        import predict
+        return predict.run(args, argv, SKILL_DIR)
     import train
     return train.run(args, argv, SKILL_DIR)
 

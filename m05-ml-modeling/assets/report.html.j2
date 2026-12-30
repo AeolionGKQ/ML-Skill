@@ -5,135 +5,67 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ f.target }}：模型比较报告</title>
 <style>
-:root {
-  color-scheme: light;
-  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
-  --grid: #e7e7e7; --axis: #c2c2c2; --series-1: #257de0; --series-2: #f47230; --quiet: #b9bec6;
-  --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d; --tint: 37 125 224;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
-    --grid: #303030; --axis: #474747; --series-1: #338ced; --series-2: #e76624; --quiet: #5c626b;
-    --tint: 51 140 237;
-  }
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--page); color: var(--ink);
-  font: 16px/1.75 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
-main { max-width: 880px; margin: 0 auto; padding: 40px 20px 72px; }
-h1 { font-size: 30px; line-height: 1.35; margin: 0 0 12px; font-weight: 650; text-wrap: balance; }
-h2 { font-size: 20px; margin: 0 0 4px; font-weight: 650; }
-p { margin: 0 0 12px; max-width: 44em; }
-.meta, .hint { color: var(--ink-2); font-size: 14px; }
-.meta { margin-bottom: 20px; }
-section { background: var(--surface); border-radius: 10px; padding: 24px; margin-top: 16px; }
-.lead { padding: 28px 24px; }
-.lead p { font-size: 17px; } .lead p.hint, .lead p.meta { font-size: 14px; }
-.title { display: flex; gap: 14px; align-items: flex-start; }
-.title svg { flex: none; width: 30px; height: 30px; margin-top: 6px; }
-h3 { font-size: 16px; margin: 24px 0 4px; }
-.points { margin-top: 16px; padding: 0; list-style: none; }
-.points li { margin-bottom: 8px; }
-.points b { margin-right: 4px; }
-.why { white-space: normal; }
-ul { margin: 8px 0 0; padding-left: 1.3em; }
-li { margin-bottom: 6px; max-width: 44em; }
-.scroll { overflow-x: auto; margin-top: 12px; }
-table { border-collapse: collapse; width: 100%; font-size: 14px; }
-th { text-align: left; font-weight: 500; color: var(--ink-2); padding: 6px 12px 6px 0; border-bottom: 1px solid var(--axis); white-space: nowrap; }
-td { padding: 9px 12px 9px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
-td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.name { font-weight: 600; white-space: nowrap; }
-.plain { color: var(--ink-2); font-size: 13px; line-height: 1.55; }
-.pick { display: inline-block; font-size: 12px; font-weight: 500; border: 1px solid var(--axis); border-radius: 4px; padding: 0 6px; margin-left: 6px; }
-.bar { height: 10px; border-radius: 0 4px 4px 0; background: var(--series-1); min-width: 2px; }
-.bars { display: grid; grid-template-columns: minmax(64px, max-content) minmax(80px, 1fr) max-content; gap: 10px 12px; align-items: center; margin-top: 16px; font-size: 14px; }
-.bars .label { max-width: 14em; overflow-wrap: anywhere; }
-.bars .value { font-variant-numeric: tabular-nums; text-align: right; }
-.track { position: relative; height: 24px; display: flex; align-items: center; outline-offset: 2px; }
-.track .bar { height: 14px; }
-.track:hover .bar, .track:focus-visible .bar { filter: brightness(1.12); }
-.track i { position: absolute; top: -5px; bottom: -5px; border-left: 1.5px dashed var(--ink-2); }
-.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 14px; color: var(--ink-2); margin-top: 10px; }
-.legend span::before { content: ""; display: inline-block; width: 16px; margin-right: 6px; vertical-align: middle; border-top: 1.5px dashed var(--ink-2); }
-.legend .h::before { border-top: 1.5px solid var(--series-2); }
-.multiples { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px 12px; margin-top: 14px; }
-.multiples figure { margin: 0; } .multiples figcaption { font-size: 15px; font-weight: 600; }
-.multiples figcaption span { font-weight: 400; color: var(--ink-2); font-size: 14px; }
-.scatter { display: block; width: 100%; max-width: 420px; }
-.grid { stroke: var(--grid); } .axis { stroke: var(--axis); }
-.ideal { stroke: var(--ink-2); stroke-width: 1.5; stroke-dasharray: 6 4; }
-.limit { stroke: var(--series-2); stroke-width: 1.5; }
-.tick { fill: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
-.dot { fill: var(--series-1); stroke: var(--surface); stroke-width: 1; }
-.dot.on { stroke: var(--ink); stroke-width: 2; }
-.matrix td, .matrix th { text-align: center; padding: 10px; border: 2px solid var(--surface); }
-.matrix th { white-space: normal; }
-.matrix th[scope=row] { text-align: right; }
-details { margin-top: 16px; }
-summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; font-size: 14px; margin: 12px 0 0; }
-dt { color: var(--ink-2); } dd { margin: 0; overflow-wrap: anywhere; }
-#tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--surface); padding: 6px 10px; border-radius: 6px; font-size: 13px; line-height: 1.5; white-space: pre-line; max-width: 280px; opacity: 0; z-index: 9; }
-@media (max-width: 560px) {
-  main { padding: 24px 12px 48px; } h1 { font-size: 24px; } section { padding: 18px 16px; }
-  .wide { display: none; } dl { grid-template-columns: 1fr; gap: 0; } dd { margin-bottom: 8px; }
-}
-@media print { body { background: #fff; } section { break-inside: avoid; padding: 12px 0; } }
+{% include "style.css" %}
 </style>
 </head>
 <body>
 <main>
-{% macro table_head(names) %}<thead><tr>{% for n in names %}<th{% if not loop.first %} class="n"{% endif %}>{{ n }}</th>{% endfor %}</tr></thead>{% endmacro %}
-{% macro name_cell(m) %}<td><span class="name">{{ m.label }}</span>{% if m.recommended %}<span class="pick">推荐</span>{% endif %}</td>{% endmacro %}
-{% macro gap_cell(m) %}{% set r = f.judgement.rivals.get(m.name) %}<td class="n">{% if r %}{{ (r.gap if regression else -r.gap) | signed(3 if regression else 2) }}<div class="plain">{{ (r.low if regression else -r.high) | num(3 if regression else 2) }} 至 {{ (r.high if regression else -r.low) | num(3 if regression else 2) }}</div>{% else %}—{% endif %}</td>{% endmacro %}
-{% macro bar_list(data) %}
-<div class="bars">
-  {% for r in data.rows %}
-  <div class="label">{{ r.label }}</div>
-  <div class="track" tabindex="0" data-tip="{{ r.label }}：{{ r.tip }}"><div class="bar" style="width:{{ r.width | round(1) }}%"></div>{% if data.mark is not none %}<i style="left:{{ data.mark | round(1) }}%"></i>{% endif %}</div>
-  <div class="value">{{ num(r.value) }}</div>
-  {% endfor %}
-</div>
-{% endmacro %}
+{% import "parts.html.j2" as part with context %}
 {% set block = f.split.block_name %}
 <section class="lead">
   <div class="title">
-    <svg viewBox="0 0 28 28" aria-hidden="true">
-      {% if c.icon == "good" %}
-      <circle cx="14" cy="14" r="14" fill="var(--good)"/><path d="M8 14.5l4 4 8-9" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-      {% elif c.icon == "critical" %}
-      <circle cx="14" cy="14" r="14" fill="var(--critical)"/><path d="M9 9l10 10M19 9L9 19" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>
-      {% else %}
-      <circle cx="14" cy="14" r="14" fill="var(--warning)"/><path d="M14 7v9M14 20.5v.5" fill="none" stroke="#0b0b0b" stroke-width="2.8" stroke-linecap="round"/>
-      {% endif %}
-    </svg>
+    {{ part.icon(c.icon) }}
     <h1>{{ c.title }}</h1>
   </div>
   {% for p in c.paras %}<p>{{ p }}</p>{% endfor %}
   <ul class="points">{% for a, b in c.points %}<li><b>{{ a }}</b>{{ b }}</li>{% endfor %}</ul>
   <div class="scroll"><table>
     {% if regression %}
-    {{ table_head(["模型", "平均误差", "误差的第 90 百分位", f.high.word ~ "平均误差", f.high.word ~ "被低估", "与推荐模型的差距"]) }}
-    <tbody>{% for m in f.models %}{% set h = f.high.models[m.name] %}<tr>{{ name_cell(m) }}<td class="n">{{ m.test.mae | num }}</td><td class="n">{{ m.test.abs_error_p90 | num }}</td><td class="n">{{ h.bias | signed }}</td><td class="n">{{ h.under | pct }}</td>{{ gap_cell(m) }}</tr>{% endfor %}</tbody>
+    {{ part.table_head(["模型", "平均误差", "误差的第 90 百分位", f.high.word ~ "平均误差", f.high.word ~ "被低估", "与推荐模型的差距"]) }}
+    <tbody>{% for m in f.models %}{% set h = f.high.models[m.name] %}<tr>{{ part.name_cell(m) }}<td class="n">{{ m.test.mae | num }}</td><td class="n">{{ m.test.abs_error_p90 | num }}</td><td class="n">{{ h.bias | signed }}</td><td class="n">{{ h.under | pct }}</td>{{ part.gap_cell(m) }}</tr>{% endfor %}</tbody>
     {% else %}
-    {{ table_head(["模型", "综合得分", "正确率", "与推荐模型的差距"]) }}
-    <tbody>{% for m in f.models %}<tr>{{ name_cell(m) }}<td class="n">{{ m.test.macro_f1 | num(2) }}</td><td class="n">{{ m.test.accuracy | pct }}</td>{{ gap_cell(m) }}</tr>{% endfor %}</tbody>
+    {{ part.table_head(["模型", "综合得分", "正确率", "与推荐模型的差距"]) }}
+    <tbody>{% for m in f.models %}<tr>{{ part.name_cell(m) }}<td class="n">{{ m.test.macro_f1 | num(2) }}</td><td class="n">{{ m.test.accuracy | pct }}</td>{{ part.gap_cell(m) }}</tr>{% endfor %}</tbody>
     {% endif %}
   </table></div>
   <p class="hint" style="margin-top:10px">{% if regression %}{% if f.unit %}误差单位为 {{ f.unit }}。{% endif %}{{ f.high.word }}一列为负数表示低估。最后一列为正数表示误差比推荐模型大，下面的小字是换一批样品时的大致范围，包含 0 就不能确认谁更好。{% else %}综合得分是宏平均 F1，满分 1，兼顾每个类别。最后一列为负数表示不如推荐模型，下面的小字是换一批样品时的大致范围，包含 0 就不能确认谁更好。{% endif %}</p>
-  <p class="meta" style="margin:0">所有模型用同一份 train（{{ f.split.train.blocks }} 个{{ block }}，{{ f.split.train.rows }} 行）训练，预测同一份 test（{{ f.split.test.blocks }} 个{{ block }}，{{ f.split.test.rows }} 行）。{{ now }}</p>
+  <p class="meta" style="margin:0">所有模型用同一份 train（{{ f.split.train.blocks | count }} 个{{ block }}，{{ f.split.train.rows | count }} 行）训练，预测同一份 test（{{ f.split.test.blocks | count }} 个{{ block }}，{{ f.split.test.rows | count }} 行）。{{ now }}</p>
+</section>
+
+<nav aria-label="目录">
+  <a href="#compare-models">模型对比</a>{% if regression %}<a href="#compare-points">实测对照</a><a href="#tolerance-part">允许误差</a><a href="#high-part">{{ f.high.word }}样品</a><a href="#weak-part">容易失准</a>{% else %}<a href="#matrix-part">容易认错</a>{% endif %}{% if factor_bars %}<a href="#factors">重要因素</a>{% endif %}<a href="#use">预测新样品</a>{% if notes %}<a href="#data-notes">数据整理</a>{% endif %}<a href="#cautions">注意事项</a><a href="#appendix">附录</a>
+</nav>
+<noscript><section><p>图表需要浏览器允许运行脚本。文字和表格版见同一文件夹的 report.md。</p></section></noscript>
+
+<section id="compare-models">
+  <h2>哪个模型更准</h2>
+  <p class="hint">圆点是在 test 上的{{ "平均误差" if regression else "综合得分" }}，横线是换一批样品时的大致范围。两条横线重叠较多时，别只看圆点的先后，差距能不能确认以首页的结论为准。</p>
+  <div class="chart" id="compare"></div>
 </section>
 
 {% if regression %}
-<section>
+<section id="compare-points">
+  <h2>实测值与预测值对照</h2>
+  <p class="hint">每个点是一条 test 记录，落在斜线上表示预测完全准确。浅色带是误差的第 90 百分位，大约九成的点在带内。{% if scatter.shown < scatter.total %}点太多，随机显示了 {{ scatter.total | count }} 个中的 {{ scatter.shown | count }} 个。{% endif %}</p>
+  <div class="controls"><div class="seg" id="scatter-model"></div><label>只看 <select id="scatter-kind"><option value="-1">全部样品</option></select></label></div>
+  <p class="say" id="scatter-say" role="status"></p>
+  <div class="beside"><div class="chart" id="scatter"></div><div class="card" id="scatter-card"></div></div>
+</section>
+
+<section id="tolerance-part">
+  <h2>能接受多大误差</h2>
+  <p class="hint">拖动滑块，选一个您能接受的误差，看每个模型在 test 上有多少预测达标。</p>
+  <div class="controls" style="display:block"><input type="range" id="tolerance-input" aria-label="允许的误差"></div>
+  <p class="say" id="tolerance-say" role="status"></p>
+  <div class="chart" id="tolerance"></div>
+</section>
+
+<section id="high-part">
   <h2>{{ f.high.word }}样品有没有被低估</h2>
-  <p class="hint">{{ f.high.word }}指“{{ f.target }}”达到 {{ f.high.threshold | num(4) }}{{ unit }}，{{ "由用户指定" if f.high.given else "即 train 中最高的四分之一" }}。test 中有 {{ f.high.rows }} 行、{{ f.high.blocks }} 个{{ block }}。</p>
+  <p class="hint">{{ f.high.word }}指“{{ f.target }}”达到 {{ f.high.threshold | num(4) }}{{ unit }}，{{ "由用户指定" if f.high.given else "即 train 中最高的四分之一" }}。test 中有 {{ f.high.rows | count }} 行、{{ f.high.blocks | count }} 个{{ block }}。</p>
   <div class="scroll"><table>
-    {{ table_head(["模型", "实测" ~ f.high.word ~ "：平均误差", "被低估的比例", "预测" ~ f.high.word ~ "：平均误差", "实测也达标的比例", "判断"]) }}
-    <tbody>{% for m in candidates %}{% set h = f.high.models[m.name] %}<tr>{{ name_cell(m) }}<td class="n">{{ h.bias | signed }}{% if h.low is not none %}<div class="plain">{{ h.low | num }} 至 {{ h.high | num }}</div>{% endif %}</td><td class="n">{{ h.under | pct }}</td><td class="n">{{ h.claimed_bias | signed }}</td><td class="n">{{ h.claimed_right | pct }}</td><td class="n why">{{ {"under": "系统性低估", "over": "系统性高估", "unclear": "没有发现", "few": "样品太少"}[h.state] }}</td></tr>{% endfor %}</tbody>
+    {{ part.table_head(["模型", "实测" ~ f.high.word ~ "：平均误差", "被低估的比例", "预测" ~ f.high.word ~ "：平均误差", "实测也达标的比例", "判断"]) }}
+    <tbody>{% for m in candidates %}{% set h = f.high.models[m.name] %}<tr>{{ part.name_cell(m) }}<td class="n">{{ h.bias | signed }}{% if h.low is not none %}<div class="plain">{{ h.low | num }} 至 {{ h.high | num }}</div>{% endif %}</td><td class="n">{{ h.under | pct }}</td><td class="n">{{ h.claimed_bias | signed }}</td><td class="n">{{ h.claimed_right | pct }}</td><td class="n why">{{ {"under": "系统性低估", "over": "系统性高估", "unclear": "没有发现", "few": "样品太少"}[h.state] }}</td></tr>{% endfor %}</tbody>
   </table></div>
   <ul style="margin-top:14px">
     <li><b>左边两列</b>看真正的{{ f.high.word }}样品会不会被漏掉。专门挑出实测最高的一批时，任何不完美的模型都会显得偏低，所以这个数字偏严。</li>
@@ -141,12 +73,12 @@ dt { color: var(--ink-2); } dd { margin: 0; overflow-wrap: anywhere; }
   </ul>
 </section>
 
-<section>
+<section id="weak-part">
   <h2>哪些样品容易失准</h2>
   {% if weak_bars %}
-  <p class="hint">{{ main.label }}在这几类样品上的平均误差{{ "（" ~ f.unit ~ "）" if f.unit }}，比整体高 25% 以上。从 {{ f.weak.checked }} 类中挑出，个别可能只是碰巧。</p>
+  <p class="hint">{{ main.label }}在这几类样品上的平均误差{{ "（" ~ f.unit ~ "）" if f.unit }}，比整体高 25% 以上。从 {{ f.weak.checked }} 类中挑出，个别可能只是碰巧。点一下条形，可以在对照图中只看这一类。</p>
   <div class="legend"><span>整体水平 {{ main.loss | num }}</span></div>
-  {{ bar_list(weak_bars) }}
+  {{ part.bar_list(weak_bars) }}
   {% else %}
   <p class="hint">比较了 {{ f.weak.checked }} 类样品，没有哪一类的误差比整体高 25% 以上。</p>
   {% endif %}
@@ -154,55 +86,60 @@ dt { color: var(--ink-2); } dd { margin: 0; overflow-wrap: anywhere; }
   <h3>来自没见过的“{{ f.by_source.name }}”时</h3>
   <p class="hint">同一个“{{ f.by_source.name }}”的样品往往相似，见过其中一部分，其余的就更好预测。如果最后一行基线的误差也明显变大，说明没见过的那些样品本身也更难预测。</p>
   <div class="scroll"><table>
-    {{ table_head(["模型", "在 train 中出现过（" ~ f.by_source.seen.rows ~ " 行）", "没出现过（" ~ f.by_source.fresh.rows ~ " 行）"]) }}
-    <tbody>{% for m in f.models %}<tr>{{ name_cell(m) }}<td class="n">{{ f.by_source.seen.errors[m.name] | num }}</td><td class="n">{{ f.by_source.fresh.errors[m.name] | num }}</td></tr>{% endfor %}</tbody>
+    {{ part.table_head(["模型", "在 train 中出现过（" ~ f.by_source.seen.rows ~ " 行）", "没出现过（" ~ f.by_source.fresh.rows ~ " 行）"]) }}
+    <tbody>{% for m in f.models %}<tr>{{ part.name_cell(m) }}<td class="n">{{ f.by_source.seen.errors[m.name] | num }}</td><td class="n">{{ f.by_source.fresh.errors[m.name] | num }}</td></tr>{% endfor %}</tbody>
   </table></div>
   {% endif %}
-  <h3>误差最大的 {{ worst | length }} 条记录</h3>
-  <div class="scroll"><table>
-    <thead><tr><th>{{ block }}</th><th>来源行</th><th class="n">实测值</th>{% for m in candidates %}<th class="n">{{ m.label }} 预测</th>{% endfor %}</tr></thead>
-    <tbody>{% for r in worst %}<tr><td>{{ r.block }}</td><td class="plain">{{ r.row_id }}</td><td class="n">{{ r.actual | num(4) }}</td>{% for v in r.predicted %}<td class="n">{{ v | num(4) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
-  </table></div>
-</section>
-
-<section>
-  <h2>实测值与预测值对照</h2>
-  <p class="hint">每个点是一条 test 记录，越靠近斜线越准，在斜线下方表示低估。{% if scatter.shown < scatter.total %}点太多，随机显示了 {{ scatter.total }} 个中的 {{ scatter.shown }} 个。{% endif %}</p>
-  <div class="legend"><span>预测完全准确</span><span class="h">{{ f.high.word }}界线</span></div>
-  <div class="multiples">{% for g in scatter.figures %}<figure><figcaption>{{ g.label }} <span>平均误差 {{ g.loss | num }}</span></figcaption>{{ g.svg }}</figure>{% endfor %}</div>
+  <h3>逐条记录</h3>
+  <p class="hint">默认把误差最大的排在前面。点列名可以换排序方式。</p>
+  <div class="controls"><label>查找 <input type="search" id="records-find" placeholder="{{ block }}、来源或数值"></label></div>
+  <div class="scroll" id="records"></div>
 </section>
 {% else %}
-<section>
+<section id="matrix-part">
   <h2>容易认错哪些类别</h2>
-  <p class="hint">{{ main.label }}在 test 上的结果。每一行是真实类别，每一列是模型的判断。颜色越深占比越高，对角线上是认对的。</p>
-  <div class="scroll"><table class="matrix">
-    <thead><tr><th>真实 \ 判断为</th>{% for l in main.test.confusion.labels %}<th scope="col">{{ l }}</th>{% endfor %}</tr></thead>
-    <tbody>{% for row in matrix %}<tr><th scope="row">{{ main.test.confusion.labels[loop.index0] }}</th>
-      {% for cell in row %}<td style="background:rgb(var(--tint) / {{ (cell.share * 0.45) | round(2) }})">{{ cell.n }}<div class="plain">{{ cell.share | pct }}</div></td>{% endfor %}</tr>{% endfor %}</tbody>
-  </table></div>
+  <p class="hint">每一行是真实类别，每一列是模型的判断。颜色越深占比越高，对角线上是认对的。点一下某格，下面会列出这些记录。</p>
+  <div class="controls"><div class="seg" id="matrix-model"></div></div>
+  <div class="scroll" id="matrix"></div>
+  <h3 id="records-title">认错的记录</h3>
+  <div class="controls"><label>查找 <input type="search" id="records-find" placeholder="{{ block }}、来源或数值"></label></div>
+  <div class="scroll" id="records"></div>
+  <h3>{{ main.label }}对每个类别的表现</h3>
   <div class="scroll"><table>
-    {{ table_head(["类别", "判断为它时的准确率", "能认出的比例", "F1", "行数"]) }}
+    {{ part.table_head(["类别", "判断为它时的准确率", "能认出的比例", "F1", "行数"]) }}
     <tbody>{% for r in main.test.classes %}<tr><td>{{ r.class }}</td><td class="n">{{ r.precision | pct }}</td><td class="n">{{ r.recall | pct }}</td><td class="n">{{ r.f1 | num(2) }}</td><td class="n">{{ r.support }}</td></tr>{% endfor %}</tbody>
   </table></div>
-  {% if worst %}
-  <details><summary>认错的样品（最多列出 {{ worst | length }} 个）</summary>
-    <div class="scroll"><table>
-      <thead><tr><th>{{ block }}</th><th>来源行</th><th>真实类别</th>{% for m in candidates %}<th>{{ m.label }} 判断</th>{% endfor %}</tr></thead>
-      <tbody>{% for r in worst %}<tr><td>{{ r.block }}</td><td class="plain">{{ r.row_id }}</td><td>{{ r.actual }}</td>{% for v in r.predicted %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
-    </table></div>
-  </details>
+</section>
+{% endif %}
+
+{% if factor_bars %}
+<section id="factors">
+  <h2>{{ main.label }}看重哪些因素</h2>
+  <p class="hint">把某个因素打乱后，{{ "误差会增加多少" ~ ("（" ~ f.unit ~ "）" if f.unit else "") if regression else "综合得分会下降多少" }}。这只说明模型依赖什么，不代表它是原因。</p>
+  {{ part.bar_list(factor_bars) }}
+  {% if f.effects %}
+  <h3>这些因素变化时，预测怎样变</h3>
+  <p class="hint">只改变选中的因素，其他保持原样，看平均预测怎样变化。这是模型从数据中学到的规律，实际调整它不一定有同样的效果。横轴上的短线是已有数据的十等分点，短线稀疏的地方数据少，不要太当真。</p>
+  <div class="controls"><div class="seg" id="effect-pick"></div>{% if not regression %}<label>看哪一类 <select id="effect-class"></select></label>{% endif %}</div>
+  <div class="chart" id="effects"></div>
   {% endif %}
 </section>
 {% endif %}
 
-<section>
+<section id="use">
+  <h2>用它预测新样品</h2>
+  <ul>{% for s in c.using %}<li>{{ s }}</li>{% endfor %}</ul>
+</section>
+
+{{ part.notes_section(notes) }}
+<section id="cautions">
   <h2>使用前请注意</h2>
   <ul>{% for item in c.cautions %}<li>{{ item }}</li>{% endfor %}</ul>
   <h3>下一步</h3>
   <ul>{% for s in c.steps %}<li>{{ s }}</li>{% endfor %}</ul>
 </section>
 
-<section>
+<section id="appendix">
   <h2>技术附录</h2>
   <h3>train 内的成绩和参数</h3>
   <p class="hint">用 {{ f.split.folds }} 折交叉验证调参，{{ "平均误差" if regression else "综合得分" }}最{{ "低" if regression else "高" }}的定为推荐模型。这一步完成并存档后，才预测 test。</p>
@@ -213,65 +150,30 @@ dt { color: var(--ink-2); } dd { margin: 0; overflow-wrap: anywhere; }
   <h3>test 上的其他指标</h3>
   <div class="scroll"><table>
     {% if regression %}
-    {{ table_head(["模型", "均方根误差 RMSE", "决定系数 R²", "平均误差的范围", "碰巧的可能性"]) }}
-    <tbody>{% for m in f.models %}<tr>{{ name_cell(m) }}<td class="n">{{ m.test.rmse | num }}</td><td class="n">{{ m.test.r2 | num }}</td><td class="n">{{ m.range[0] | num }} 至 {{ m.range[1] | num }}</td><td class="n">{{ m.versus_baseline.chance_probability | num(2) if m.versus_baseline else "—" }}</td></tr>{% endfor %}</tbody>
+    {{ part.table_head(["模型", "均方根误差 RMSE", "决定系数 R²", "平均误差的范围", "碰巧的可能性"]) }}
+    <tbody>{% for m in f.models %}<tr>{{ part.name_cell(m) }}<td class="n">{{ m.test.rmse | num }}</td><td class="n">{{ m.test.r2 | num }}</td><td class="n">{{ m.range[0] | num }} 至 {{ m.range[1] | num }}</td><td class="n">{{ m.versus_baseline.chance_probability | num(2) if m.versus_baseline else "—" }}</td></tr>{% endfor %}</tbody>
     {% else %}
-    {{ table_head(["模型", "综合得分的范围", "碰巧的可能性"]) }}
-    <tbody>{% for m in f.models %}<tr>{{ name_cell(m) }}<td class="n">{{ (1 - m.range[1]) | num(2) }} 至 {{ (1 - m.range[0]) | num(2) }}</td><td class="n">{{ m.versus_baseline.chance_probability | num(2) if m.versus_baseline else "—" }}</td></tr>{% endfor %}</tbody>
+    {{ part.table_head(["模型", "综合得分的范围", "碰巧的可能性"]) }}
+    <tbody>{% for m in f.models %}<tr>{{ part.name_cell(m) }}<td class="n">{{ (1 - m.range[1]) | num(2) }} 至 {{ (1 - m.range[0]) | num(2) }}</td><td class="n">{{ m.versus_baseline.chance_probability | num(2) if m.versus_baseline else "—" }}</td></tr>{% endfor %}</tbody>
     {% endif %}
   </table></div>
   <p class="hint" style="margin-top:8px">碰巧的可能性：把预测结果随机打乱，仍能达到这个成绩的概率。</p>
-  {% if factor_bars %}
-  <details><summary>{{ main.label }}看重哪些因素</summary>
-  <p class="hint" style="margin-top:8px">把某个因素打乱后，{{ "误差会增加多少" ~ ("（" ~ f.unit ~ "）" if f.unit else "") if regression else "综合得分会下降多少" }}。这不代表它是原因，调整它不一定能改变结果。</p>
-  {{ bar_list(factor_bars) }}
-  </details>
-  {% endif %}
   <dl>
     <dt>划分</dt><dd>{{ "按时间先后，test 全部晚于 train" if f.split.by_time else "按“" ~ block ~ "”划分，同一个" ~ block ~ "只在一边" }}{% if regression %}。“{{ f.target }}”的范围：train {{ f.split.train.low | num(4) }} 至 {{ f.split.train.high | num(4) }}，test {{ f.split.test.low | num(4) }} 至 {{ f.split.test.high | num(4) }}{% endif %}</dd>
     <dt>test 使用次数</dt><dd>在这个结果目录中是第 {{ f.split.used_before + 1 }} 次</dd>
     <dt>差距的范围</dt><dd>对 test {{ "分段" if f.split.by_time and block == "样品" else "按" ~ block }}重复抽样 2,000 次，取中间 95%</dd>
     <dt>使用的因素</dt><dd>{{ f.features | join("、") }}</dd>
     {% if f.dropped %}<dt>自动排除的列</dt><dd>{% for d in f.dropped %}{{ d.column }}（{{ d.reason }}）{{ "、" if not loop.last }}{% endfor %}</dd>{% endif %}
-    <dt>保存的模型</dt><dd>models 文件夹，都只用 train 训练，可以重新算出这里的成绩</dd>
+    <dt>保存的模型</dt><dd>models 文件夹里的只用 train 训练，可以重新算出这里的成绩；models/final 里的用全部数据训练，专门用来预测新样品</dd>
     <dt>运行编号</dt><dd>{{ f.run_id }}，随机种子 {{ seed }}</dd>
   </dl>
-  <p class="hint" style="margin-top:16px">逐条结果在同一文件夹的 test_predictions.csv 中，可以用 Excel 打开。</p>
+  <p class="hint" style="margin-top:16px">同一文件夹中，report.md 是这份报告的文字版，test_predictions.csv 是逐条结果，可以用 Excel 打开。</p>
 </section>
 </main>
 <div id="tip" role="status"></div>
+<script type="application/json" id="data">{{ data }}</script>
 <script>
-(function () {
-  var tip = document.getElementById("tip");
-  function show(el, x, y) {
-    tip.textContent = el.getAttribute("data-tip");
-    tip.style.opacity = 1;
-    var w = tip.offsetWidth, h = tip.offsetHeight;
-    tip.style.left = Math.max(8, Math.min(x + 14, innerWidth - w - 8)) + "px";
-    tip.style.top = (y + h + 24 > innerHeight ? y - h - 12 : y + 16) + "px";
-  }
-  function hide() { tip.style.opacity = 0; }
-  document.querySelectorAll(".track").forEach(function (el) {
-    el.addEventListener("pointermove", function (e) { show(el, e.clientX, e.clientY); });
-    el.addEventListener("pointerleave", hide);
-    el.addEventListener("focus", function () { var r = el.getBoundingClientRect(); show(el, r.left, r.bottom - 8); });
-    el.addEventListener("blur", hide);
-  });
-  document.querySelectorAll(".scatter").forEach(function (svg) {
-    var dots = Array.prototype.slice.call(svg.querySelectorAll(".dot")), last = null;
-    svg.addEventListener("pointermove", function (e) {
-      var best = null, near = 28;
-      dots.forEach(function (d) {
-        var r = d.getBoundingClientRect(), dist = Math.hypot(r.left + r.width / 2 - e.clientX, r.top + r.height / 2 - e.clientY);
-        if (dist < near) { near = dist; best = d; }
-      });
-      if (last) last.classList.remove("on");
-      last = best;
-      if (best) { best.classList.add("on"); show(best, e.clientX, e.clientY); } else hide();
-    });
-    svg.addEventListener("pointerleave", function () { if (last) last.classList.remove("on"); hide(); });
-  });
-})();
+{% include "charts.js" %}
 </script>
 </body>
 </html>

@@ -1,0 +1,158 @@
+{% set block = f.split.block_name %}
+{% macro mark(m) %}{{ m.label }}{{ "（推荐）" if m.recommended }}{% endmacro %}
+# {{ c.title }}
+
+{% for p in c.paras %}
+{{ p }}
+
+{% endfor %}
+{% for a, b in c.points %}
+- **{{ a }}**：{{ b }}
+{% endfor %}
+
+{% if regression %}
+| 模型 | 平均误差 | 误差的第 90 百分位 | {{ f.high.word }}平均误差 | {{ f.high.word }}被低估 | 与推荐模型的差距（换一批样品时的范围） |
+| --- | ---: | ---: | ---: | ---: | ---: |
+{% for m in f.models %}
+{% set h = f.high.models[m.name] %}
+{% set r = f.judgement.rivals.get(m.name) %}
+| {{ mark(m) }} | {{ m.test.mae | num }} | {{ m.test.abs_error_p90 | num }} | {{ h.bias | signed }} | {{ h.under | pct }} | {% if r %}{{ r.gap | signed }}（{{ r.low | num }} 至 {{ r.high | num }}）{% else %}—{% endif %} |
+{% endfor %}
+
+{{ "误差单位为 " ~ f.unit ~ "。" if f.unit }}{{ f.high.word }}一列为负数表示低估。最后一列为正数表示误差比推荐模型大，范围包含 0 就不能确认谁更好。
+{% else %}
+| 模型 | 综合得分 | 正确率 | 与推荐模型的差距（换一批样品时的范围） |
+| --- | ---: | ---: | ---: |
+{% for m in f.models %}
+{% set r = f.judgement.rivals.get(m.name) %}
+| {{ mark(m) }} | {{ m.test.macro_f1 | num(2) }} | {{ m.test.accuracy | pct }} | {% if r %}{{ -r.gap | signed(2) }}（{{ -r.high | num(2) }} 至 {{ -r.low | num(2) }}）{% else %}—{% endif %} |
+{% endfor %}
+
+综合得分是宏平均 F1，满分 1，兼顾每个类别。最后一列为负数表示不如推荐模型，范围包含 0 就不能确认谁更好。
+{% endif %}
+
+所有模型用同一份 train（{{ f.split.train.blocks | count }} 个{{ block }}，{{ f.split.train.rows | count }} 行）训练，预测同一份 test（{{ f.split.test.blocks | count }} 个{{ block }}，{{ f.split.test.rows | count }} 行）。{{ now }}。带交互图表的版本见同一文件夹的 `report.html`。
+
+{% if regression %}
+## {{ f.high.word }}样品有没有被低估
+
+{{ f.high.word }}指“{{ f.target }}”达到 {{ f.high.threshold | num(4) }}{{ unit }}，{{ "由用户指定" if f.high.given else "即 train 中最高的四分之一" }}。test 中有 {{ f.high.rows | count }} 行、{{ f.high.blocks | count }} 个{{ block }}。
+
+| 模型 | 实测{{ f.high.word }}：平均误差 | 被低估的比例 | 预测{{ f.high.word }}：平均误差 | 实测也达标的比例 | 判断 |
+| --- | ---: | ---: | ---: | ---: | --- |
+{% for m in candidates %}
+{% set h = f.high.models[m.name] %}
+| {{ mark(m) }} | {{ h.bias | signed }}{% if h.low is not none %}（{{ h.low | num }} 至 {{ h.high | num }}）{% endif %} | {{ h.under | pct }} | {{ h.claimed_bias | signed }} | {{ h.claimed_right | pct }} | {{ {"under": "系统性低估", "over": "系统性高估", "unclear": "没有发现", "few": "样品太少"}[h.state] }} |
+{% endfor %}
+
+## 哪些样品容易失准
+
+{% if f.weak.found %}
+{{ main.label }}在这几类样品上的平均误差，比整体（{{ main.loss | num }}{{ unit }}）高 25% 以上。从 {{ f.weak.checked }} 类中挑出，个别可能只是碰巧。
+
+| 样品 | 平均误差 | 范围 | 记录 | {{ block }} | 能否确定 |
+| --- | ---: | ---: | ---: | ---: | --- |
+{% for r in f.weak.found %}
+| {{ r.label | cell }} | {{ r.value | num }} | {{ r.low | num }} 至 {{ r.high | num }} | {{ r.rows | count }} | {{ r.blocks | count }} | {{ "明显高于整体" if r.sure else "不能确定" }} |
+{% endfor %}
+{% else %}
+比较了 {{ f.weak.checked }} 类样品，没有哪一类的误差比整体高 25% 以上。
+{% endif %}
+
+{% if f.by_source and f.by_source.seen.errors and f.by_source.fresh.errors %}
+来自没见过的“{{ f.by_source.name }}”时：
+
+| 模型 | 在 train 中出现过（{{ f.by_source.seen.rows | count }} 行） | 没出现过（{{ f.by_source.fresh.rows | count }} 行） |
+| --- | ---: | ---: |
+{% for m in f.models %}
+| {{ mark(m) }} | {{ f.by_source.seen.errors[m.name] | num }} | {{ f.by_source.fresh.errors[m.name] | num }} |
+{% endfor %}
+
+{% endif %}
+误差最大的 {{ worst | length }} 条记录：
+
+| {{ block }} | 来源行 | 实测值 |{% for m in candidates %} {{ m.label }} 预测 |{% endfor %}
+
+| --- | --- | ---: |{% for m in candidates %} ---: |{% endfor %}
+
+{% for r in worst %}
+| {{ r.block | cell }} | {{ r.row_id | cell }} | {{ r.actual | num(4) }} |{% for v in r.predicted %} {{ v | num(4) }} |{% endfor %}
+
+{% endfor %}
+{% else %}
+## 容易认错哪些类别
+
+{{ main.label }}在 test 上的结果，每一行是真实类别，每一列是模型的判断。
+
+| 真实 \ 判断为 |{% for l in main.test.confusion.labels %} {{ l | cell }} |{% endfor %}
+
+| --- |{% for l in main.test.confusion.labels %} ---: |{% endfor %}
+
+{% for row in main.test.confusion.matrix %}
+| {{ main.test.confusion.labels[loop.index0] | cell }} |{% for n in row %} {{ n }} |{% endfor %}
+
+{% endfor %}
+
+| 类别 | 判断为它时的准确率 | 能认出的比例 | F1 | 行数 |
+| --- | ---: | ---: | ---: | ---: |
+{% for r in main.test.classes %}
+| {{ r.class | cell }} | {{ r.precision | pct }} | {{ r.recall | pct }} | {{ r.f1 | num(2) }} | {{ r.support }} |
+{% endfor %}
+{% endif %}
+
+{% if factor_bars %}
+## {{ main.label }}看重哪些因素
+
+把某个因素打乱后，{{ "误差会增加多少" ~ ("（" ~ f.unit ~ "）" if f.unit else "") if regression else "综合得分会下降多少" }}。这只说明模型依赖什么，不代表它是原因。
+
+| 因素 | {{ "误差增加" if regression else "得分下降" }} |
+| --- | ---: |
+{% for r in factor_bars.rows %}
+| {{ r.label | cell }} | {{ r.value | num }} |
+{% endfor %}
+
+{% endif %}
+## 用它预测新样品
+
+{% for s in c.using %}
+- {{ s }}
+{% endfor %}
+
+{% if notes %}
+## 数据是怎么整理的
+
+{{ notes.md }}
+
+{% endif %}
+## 使用前请注意
+
+{% for item in c.cautions %}
+- {{ item }}
+{% endfor %}
+
+## 下一步
+
+{% for s in c.steps %}
+- {{ s }}
+{% endfor %}
+
+## 技术附录
+
+用 {{ f.split.folds }} 折交叉验证调参，{{ "平均误差" if regression else "综合得分" }}最{{ "低" if regression else "高" }}的定为推荐模型。这一步完成并存档后，才预测 test。
+
+| 模型 | 交叉验证{{ "平均误差" if regression else "综合得分" }} | 各折波动 | test 上的范围 | 碰巧的可能性 | 选用的参数 |
+| --- | ---: | ---: | ---: | ---: | --- |
+{% for m in f.models %}
+| {{ mark(m) }} | {{ (m.cv if regression else 1 - m.cv) | num }} | ±{{ m.cv_std | num(2) }} | {{ (m.range[0] if regression else 1 - m.range[1]) | num }} 至 {{ (m.range[1] if regression else 1 - m.range[0]) | num }} | {{ m.versus_baseline.chance_probability | num(2) if m.versus_baseline else "—" }} | {{ m.params | params | cell }} |
+{% endfor %}
+
+- **划分**：{{ "按时间先后，test 全部晚于 train" if f.split.by_time else "按“" ~ block ~ "”划分，同一个" ~ block ~ "只在一边" }}
+- **test 使用次数**：在这个结果目录中是第 {{ f.split.used_before + 1 }} 次
+- **使用的因素**：{{ f.features | join("、") }}
+{% if f.dropped %}
+- **自动排除的列**：{% for d in f.dropped %}{{ d.column }}（{{ d.reason }}）{{ "、" if not loop.last }}{% endfor %}
+
+{% endif %}
+- **逐条结果**：`test_predictions.csv`
+- **保存的模型**：`models` 里的只用 train 训练，可以重新算出这里的成绩；`models/final` 里的用全部数据训练，专门用来预测新样品
+- **运行编号**：{{ f.run_id }}，随机种子 {{ seed }}

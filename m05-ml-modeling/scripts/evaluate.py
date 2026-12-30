@@ -2,6 +2,7 @@
 import re
 
 import numpy as np
+import pandas as pd
 from sklearn.inspection import permutation_importance
 from sklearn.metrics import (accuracy_score, confusion_matrix, f1_score, mean_absolute_error,
                              precision_recall_fscore_support, r2_score, root_mean_squared_error)
@@ -20,6 +21,9 @@ HIGH_BIAS = 0.25           # 偏差至少达到平均误差的这个比例，才
 WEAK_ROWS, WEAK_BLOCKS = 10, 5   # 某类样品至少要有这么多记录和分组，才单独比较
 WEAK_RATIO = 1.25          # 误差比整体高 25% 以上才算容易失准
 MOSTLY_ZERO = 0.2          # 有这么多 0 的列，按“有没有”来分类，如元素含量
+EFFECT_FEATURES = 6        # 画出最重要的几个因素怎样影响预测
+EFFECT_ROWS = 200          # 画曲线时最多用这么多行求平均
+EFFECT_POINTS = 24
 
 VERDICTS = {"clear": "明显优于基线", "slight": "略优于基线", "none": "没有证据表明有用"}
 ELEMENT = re.compile(r"^(H|He|Li|Be|B|C|N|O|F|Ne|Na|Mg|Al|Si|P|S|Cl|Ar|K|Ca|Sc|Ti|V|Cr|Mn|Fe|Co|Ni|Cu|Zn|Ga|Ge|As|Se|Br|Rb|Sr|Y|"
@@ -224,7 +228,7 @@ def high_values(y, predictions, blocks, threshold, resampler):
 
 # ---------------------------------------------------------------- 容易失准的样品
 
-def _kinds(test, train):
+def kinds(test, train):
     """把 test 的样品按输入列分成若干类，界线只由 train 决定。"""
     if test.source is not None:
         fresh = ~np.isin(test.source.astype(str), np.unique(train.source.astype(str)))
@@ -249,7 +253,7 @@ def _kinds(test, train):
 def weak_spots(test, train, errors, resampler, limit=6):
     """推荐模型在哪几类样品上误差明显偏大。返回这几类，以及一共比较了多少类。"""
     overall, found, checked = errors.mean(), [], 0
-    for label, mask in _kinds(test, train):
+    for label, mask in kinds(test, train):
         blocks = len(np.unique(test.blocks[mask]))
         if mask.sum() < WEAK_ROWS or blocks < WEAK_BLOCKS or mask.all():
             continue
@@ -299,3 +303,33 @@ def importance(model, p, seed, repeats=10):
     drops = permutation_importance(model, p.X, p.y, scoring=scoring, n_repeats=repeats, random_state=seed).importances
     rows = [{"feature": c, "importance": float(d.mean()), "std": float(d.std())} for c, d in zip(p.X.columns, drops)]
     return sorted(rows, key=lambda r: -r["importance"])
+
+
+def effects(model, p, ranking, seed):
+    """只改变一个因素、其他保持原样时，模型的平均预测怎样变化。只用 train，说明模型学到了什么，不代表因果。"""
+    rows = np.arange(len(p.y))
+    if len(rows) > EFFECT_ROWS:
+        rows = np.sort(np.random.default_rng(seed).choice(rows, EFFECT_ROWS, replace=False))
+    X, found = p.X.iloc[rows], []
+    for name in [r["feature"] for r in ranking if r["importance"] > 0][:EFFECT_FEATURES]:
+        old = p.X[name].dropna()
+        numeric = name in p.numeric
+        if numeric:
+            low, high = np.quantile(old, [0.02, 0.98])
+            values = np.unique(old) if old.nunique() <= EFFECT_POINTS else np.linspace(low, high, EFFECT_POINTS)
+        else:
+            values = old.value_counts().index[:12].tolist()
+        if len(values) < 2:
+            continue
+        tables = pd.concat([X.assign(**{name: np.full(len(X), v, dtype=X[name].dtype)}) for v in values], ignore_index=True)
+        guess = np.ravel(model.predict(tables)).reshape(len(values), len(X))
+        entry = {"feature": name, "kind": "numeric" if numeric else "categorical",
+                 "x": [float(v) for v in values] if numeric else [str(v) for v in values]}
+        if p.task == "regression":
+            entry["y"] = [float(v) for v in guess.mean(1)]
+        else:
+            entry["classes"] = {str(c): [float(v) for v in (guess == c).mean(1)] for c in np.unique(p.y)}
+        if numeric:
+            entry["marks"] = [float(v) for v in np.quantile(old, np.arange(0.1, 0.95, 0.1))]
+        found.append(entry)
+    return found

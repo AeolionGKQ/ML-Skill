@@ -19,6 +19,9 @@ prep/
 .agents/
 .local/
 
+# 给用户看的报告，只留在本地
+reports/
+
 # 下载的公开数据，按来源说明自行获取
 data/*
 !data/README.md

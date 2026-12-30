@@ -6,7 +6,7 @@ from conftest import SKILL
 from skills_ref import validate
 
 COMMANDS = run.build_parser()._subparsers._group_actions[0].choices
-OPTIONS = {o for name in ("inspect", "train") for a in COMMANDS[name]._actions for o in a.option_strings}
+OPTIONS = {o for name in ("inspect", "train", "predict") for a in COMMANDS[name]._actions for o in a.option_strings}
 
 
 def test_follows_the_specification():
@@ -24,3 +24,4 @@ def test_documented_options_match_the_program():
     mentioned = set(re.findall(r"(--[a-z][a-z-]+)", text))
     assert mentioned <= OPTIONS
     assert OPTIONS - mentioned == {"-h", "--help", "--seed", "--jobs"}
+    assert {"--run", "--trust-model", "--confirm-scale"} <= mentioned

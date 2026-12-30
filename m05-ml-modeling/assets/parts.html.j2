@@ -1,0 +1,33 @@
+{# 训练报告和预测报告共用的小部件 #}
+{% macro icon(kind) %}
+    <svg viewBox="0 0 28 28" aria-hidden="true">
+      {% if kind == "good" %}
+      <circle cx="14" cy="14" r="14" fill="var(--good)"/><path d="M8 14.5l4 4 8-9" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      {% elif kind == "critical" %}
+      <circle cx="14" cy="14" r="14" fill="var(--critical)"/><path d="M9 9l10 10M19 9L9 19" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>
+      {% else %}
+      <circle cx="14" cy="14" r="14" fill="var(--warning)"/><path d="M14 7v9M14 20.5v.5" fill="none" stroke="#0b0b0b" stroke-width="2.8" stroke-linecap="round"/>
+      {% endif %}
+    </svg>
+{% endmacro %}
+{% macro table_head(names) %}<thead><tr>{% for n in names %}<th{% if not loop.first %} class="n"{% endif %}>{{ n }}</th>{% endfor %}</tr></thead>{% endmacro %}
+{% macro name_cell(m) %}<td><span class="name">{{ m.label }}</span>{% if m.recommended %}<span class="pick">推荐</span>{% endif %}</td>{% endmacro %}
+{% macro gap_cell(m) %}{% set r = f.judgement.rivals.get(m.name) %}<td class="n">{% if r %}{{ (r.gap if regression else -r.gap) | signed(3 if regression else 2) }}<div class="plain">{{ (r.low if regression else -r.high) | num(3 if regression else 2) }} 至 {{ (r.high if regression else -r.low) | num(3 if regression else 2) }}</div>{% else %}—{% endif %}</td>{% endmacro %}
+{% macro bar_list(data) %}
+<div class="bars">
+  {% for r in data.rows %}
+  <div class="label">{{ r.label }}</div>
+  <div class="track" tabindex="0"{% if r.kind is not none %} data-kind="{{ r.kind }}"{% endif %} data-tip="{{ r.label }}：{{ r.tip }}"><div class="bar" style="width:{{ r.width | round(1) }}%"></div>{% if data.mark is not none %}<i style="left:{{ data.mark | round(1) }}%"></i>{% endif %}</div>
+  <div class="value">{{ num(r.value) }}</div>
+  {% endfor %}
+</div>
+{% endmacro %}
+{% macro notes_section(notes) %}
+{% if notes %}
+<section class="notes" id="data-notes">
+  <h2>数据是怎么整理的</h2>
+  <p class="hint">整理数据时写下的说明，原文在整理目录的 {{ notes.name }} 中。</p>
+  {{ notes.html }}
+</section>
+{% endif %}
+{% endmacro %}

@@ -1,8 +1,8 @@
 # ML-Skill
 
-面向机器学习新手的通用 Agent Skill：给出实验数据和想预测的目标，用同一份 train 训练 SVM、高斯过程和随机森林，在同一份 test 上比较，最后用一份报告说明哪个模型更适合预测新配方、领先多少、在哪些样品上容易失准。
+面向机器学习新手的通用 Agent Skill：给出实验数据和想预测的目标，用同一份 train 训练 SVM、高斯过程和随机森林，在同一份 test 上比较，用报告说明哪个模型更适合预测新配方、领先多少、在哪些样品上容易失准，再用它预测还没做实验的新样品。
 
-**当前进度**　P2 已完成，agent 可以看懂并整理杂乱的原始数据，第二次遇到同类数据时沿用以前的代码、设置和划分。用训练好的模型预测新样品还在开发中。完整计划见 [PLAN-V3.md](PLAN-V3.md)，实测结果见 [data/README.md](data/README.md)。
+**当前进度**　P3 已完成：整理数据、训练比较、预测新样品都能跑通，训练和预测各交付一份带交互图表的 `report.html` 和一份文字版 `report.md`。完整计划见 [PLAN-V3.md](PLAN-V3.md)，实测结果见 [data/README.md](data/README.md)。
 
 ## 使用
 
@@ -26,7 +26,17 @@ python m05-ml-modeling/scripts/run.py train --data clean.csv --target 屈服强�
 - `--source`：可选，来源列，用来说明误差来自哪里。
 - `--exclude`：预测时还不知道的列，例如测试之后才有的结果。
 
-全部参数见 [commands.md](m05-ml-modeling/references/commands.md)，划分要求见 [SKILL.md](m05-ml-modeling/SKILL.md)。结果保存在当前目录的 `runs/` 下，只需要看其中的 `report.html`。
+结果保存在当前目录的 `runs/` 下，看其中的 `report.html`（带交互图表）或 `report.md`（文字版）。
+
+有了结果，就能预测还没做实验的新样品。新样品的表用同样的列名，不必有目标列：
+
+```bash
+python m05-ml-modeling/scripts/run.py predict --run runs/20261230-120000-ab12 --data 新样品.csv
+```
+
+每个预测都带一个范围和使用建议，超出已有数据范围、和已有样品都不像、几个模型意见不一的样品会标为“谨慎”。结果在 `predictions/` 下，同样是两份报告加一份 `predictions.csv`。
+
+全部参数见 [commands.md](m05-ml-modeling/references/commands.md)，划分要求见 [SKILL.md](m05-ml-modeling/SKILL.md)。
 
 ## 开发
 

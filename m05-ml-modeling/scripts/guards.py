@@ -146,6 +146,14 @@ def _cell(value):
     return value
 
 
+def _title(value):
+    """表头单元格。不像数据那样把 NA 当成缺失：列名 Na 多半是钠。"""
+    if isinstance(value, str):
+        return value.strip()
+    value = _cell(value)
+    return "" if pd.isna(value) else _text(value)
+
+
 def _text(value):
     """转成文字标签，避免 Excel 中的 45 和 45.0 变成两类。"""
     if isinstance(value, (float, np.floating)):
@@ -171,8 +179,8 @@ def read_table(path):
     else:
         raise invalid(f"不支持 {suffix or '没有扩展名的'} 文件，请整理成 CSV 或 XLSX。")
 
+    names = [_title(v) for v in raw.astype(object).iloc[0]]
     raw = raw.astype(object).map(_cell)
-    names = ["" if pd.isna(v) else _text(v) for v in raw.iloc[0]]
     # 末尾整列为空的多余分隔符直接忽略
     keep = [i for i, n in enumerate(names) if n or raw.iloc[1:, i].notna().any()]
     names, raw = [names[i] for i in keep], raw.iloc[:, keep]

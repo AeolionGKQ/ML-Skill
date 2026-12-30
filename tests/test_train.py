@@ -246,8 +246,8 @@ def test_falls_back_when_parallel_is_forbidden(monkeypatch, problem):
     monkeypatch.setattr(trainer.joblib, "Parallel", forbidden)
     runner = trainer.Runner(4)
     half = np.arange(len(p.y)) < 80
-    (value, error, _), = runner([("ridge", p, p.y, {"alpha": 1.0}, 0, np.flatnonzero(half), np.flatnonzero(~half))])
-    assert error is None and np.isfinite(value) and runner.jobs == 1
+    (value, error, _, guess), = runner([("ridge", p, p.y, {"alpha": 1.0}, 0, np.flatnonzero(half), np.flatnonzero(~half))])
+    assert error is None and np.isfinite(value) and runner.jobs == 1 and len(guess) == int((~half).sum())
 
 
 def test_a13_other_folder_with_chinese_and_spaces(cli, save, tmp_path):
@@ -294,7 +294,11 @@ def test_a13_prep_dir_must_not_contain_results(cli, save, tmp_path):
 def test_a14_statuses_and_exit_codes(cli, save):
     path = save(make_history())
     results = together(
-        lambda: train(cli, path, "抗拉强度", "--models", "ridge", "--jobs", 1), lambda: cli("predict"), lambda: cli("inspect"),
+        lambda: train(cli, path, "抗拉强度", "--models", "ridge", "--jobs", 1),
+        # 只要了偏最小二乘，它又因输入不足两列用不上，于是没有模型能训练
+        lambda: cli("train", "--data", save(make_history()[["row_id", "样品编号", "碳含量", "抗拉强度"]], "one.csv"),
+                    "--target", "抗拉强度", "--id", "样品编号", "--models", "pls"),
+        lambda: cli("inspect"),
         lambda: cli("train", "--data", "没有这个文件.csv", "--target", "x"), lambda: cli("train", "--no-such-option"),
         lambda: cli(), lambda: cli("train", "--data", path))
     ask = results[-1]
@@ -322,4 +326,6 @@ def test_report_escapes_text_from_data(cli, save):
     r = train(cli, save(df), "抗拉强度", "--models", "ridge")
     html = (r.folder / "report.html").read_text(encoding="utf-8")
     assert "<script>alert(1)" not in html and "<img src=x" not in html
-    assert "&lt;img src=x" in html
+    # 文字出现在网页正文里要转义，出现在图表数据里要写成 JSON 转义，都不会变成标签
+    assert "&lt;script&gt;alert(1)" in html and "\\u003cimg src=x" in html
+    assert "<img src=x" in (r.folder / "report.md").read_text(encoding="utf-8")

@@ -126,6 +126,15 @@ def test_bad_headers(tmp_path, header):
         guards.read_table(path)
 
 
+def test_element_names_in_the_header_are_kept(tmp_path):
+    """Na 是钠，不是缺失。表头不按数据那套缺失写法处理。"""
+    import guards
+    path = tmp_path / "t.csv"
+    path.write_text("row_id,Na,NA,none,熔点\n1,0.5,0.1,0.2,660\n", encoding="utf-8")
+    df = guards.read_table(path)
+    assert list(df.columns) == ["row_id", "Na", "NA", "none", "熔点"]
+
+
 @pytest.mark.parametrize("encoding,sep", [("utf-8", ","), ("utf-8-sig", ";"), ("gb18030", "\t"), ("utf-16", ",")])
 def test_csv_variants(tmp_path, encoding, sep):
     import guards

@@ -1,6 +1,6 @@
 # 真实数据实测记录
 
-数据只保存在本地，不随仓库上传，可按下面的地址重新下载。P2 是整理数据的实测，P1 是固定 train/test 的结果，P0 是单模型训练。P1 和 P0 的检验方式不同，数字不能直接比较。
+数据只保存在本地，不随仓库上传，可按下面的地址重新下载。P3 是预测新样品的实测，P2 是整理数据的实测，P1 是固定 train/test 的结果，P0 是单模型训练。P1 和 P0 的检验方式不同，数字不能直接比较。
 
 ## 数据来源
 
@@ -12,7 +12,52 @@
 | `steel_yield` | 钢屈服强度，312 行 | [Matbench v0.1 steels](https://matbench.materialsproject.org/Leaderboards%20Per-Task/matbench_v0.1_matbench_steels/) | 数据本身的许可未核实到（Matbench 代码仓库为 MIT），只在本地使用 | `473bc4957b2ea5e6` |
 | `mpea` | 多主元合金力学性能，1545 行 | [Citrine MPEA_dataset](https://github.com/CitrineInformatics/MPEA_dataset) | Apache-2.0 | `c5504d93fd324d1b` |
 
+### P3 增加的 20 份（2026-12-30）
+
+用来检验预测新样品的效果，内容尽量不同：材料、力学、化学、农业、医疗、能源、房产、制造。下载脚本见 [.local/fetch.sh](../.local/fetch.sh)（不在仓库中），整理代码见 `.local/p3_data.py`。UCI 的数据页面都标注 CC BY 4.0（抽查了 291、602、863、17 四份）。
+
+| 文件夹 | 数据 | 来源 | 行数 | 原始压缩包 SHA-256 前 16 位 |
+| --- | --- | --- | ---: | --- |
+| `abalone` | 鲍鱼年龄 | [UCI 1](https://archive.ics.uci.edu/dataset/1/abalone) | 4,177 | `755a6a67c5b26696` |
+| `air_quality` | 城市空气质量，含大量 −200 缺失 | [UCI 360](https://archive.ics.uci.edu/dataset/360/air+quality) | 9,357 | `d4a64013fb385288` |
+| `airfoil` | 翼型自噪声 | [UCI 291](https://archive.ics.uci.edu/dataset/291/airfoil+self+noise) | 1,503 | `5c7767ba53ad827d` |
+| `auto_mpg` | 汽车油耗 | [UCI 9](https://archive.ics.uci.edu/dataset/9/auto+mpg) | 398 | `5fc1507522b73b80` |
+| `breast_cancer` | 乳腺肿块良恶性 | [UCI 17](https://archive.ics.uci.edu/dataset/17/breast+cancer+wisconsin+diagnostic) | 569 | `bc154869ef13f753` |
+| `building_energy` | 建筑制热制冷负荷 | [UCI 242](https://archive.ics.uci.edu/dataset/242/energy+efficiency) | 768 | `499441eee27929a4` |
+| `concrete_slump` | 混凝土坍落度和强度 | [UCI 182](https://archive.ics.uci.edu/dataset/182/concrete+slump+test) | 103 | `68d6a6813261bf8e` |
+| `dry_bean` | 干豆品种识别，7 类 | [UCI 602](https://archive.ics.uci.edu/dataset/602/dry+bean+dataset) | 13,611 | `0a64eff5be87f48c` |
+| `fish_toxicity` | 鱼类毒性 QSAR | [UCI 504](https://archive.ics.uci.edu/dataset/504/qsar+fish+toxicity) | 908 | `d8047cb6cf5b690c` |
+| `garment` | 服装厂每日产能 | [UCI 597](https://archive.ics.uci.edu/dataset/597/productivity+prediction+of+garment+employees) | 1,197 | `446026846b37d738` |
+| `gas_turbine` | 燃气轮机排放，按年份 | [UCI 551](https://archive.ics.uci.edu/dataset/551/gas+turbine+co+and+nox+emission+data+set) | 36,733 | `55fdb1acc25f05bd` |
+| `glass` | 玻璃成分识别，6 类 | [UCI 42](https://archive.ics.uci.edu/dataset/42/glass+identification) | 214 | `499c07a17115bf63` |
+| `maternal` | 孕产妇风险等级，3 类 | [UCI 863](https://archive.ics.uci.edu/dataset/863/maternal+health+risk) | 1,013 | `84f0de0d647bb217` |
+| `parkinsons` | 帕金森语音随访，42 位病人 | [UCI 189](https://archive.ics.uci.edu/dataset/189/parkinsons+telemonitoring) | 5,875 | `2f82bb0ef96fa7d8` |
+| `power_plant` | 联合循环电厂出力 | [UCI 294](https://archive.ics.uci.edu/dataset/294/combined+cycle+power+plant) | 9,568 | `cc7b2a4977c0a44e` |
+| `real_estate` | 新北市二手房单价 | [UCI 477](https://archive.ics.uci.edu/dataset/477/real+estate+valuation+data+set) | 414 | `aa437bdac3ca2320` |
+| `steel_fatigue` | 钢的疲劳强度（NIMS） | [Agrawal 等 2014 的附件](https://immijournal.springeropen.com/articles/10.1186/2193-9772-3-8) | 437 | `f073acd98261ee8a`（xlsx） |
+| `superconductor` | 超导临界温度 | [UCI 464](https://archive.ics.uci.edu/dataset/464/superconductivty+data) | 21,263 | `87f4490d73390ff9` |
+| `wine` | 葡萄酒理化指标和评分 | [UCI 186](https://archive.ics.uci.edu/dataset/186/wine+quality) | 6,497 | `3ed56667f4b82824` |
+| `yacht` | 帆船剩余阻力 | [UCI 243](https://archive.ics.uci.edu/dataset/243/yacht+hydrodynamics) | 308 | `aa52b68f88c4bb55` |
+
+钢疲劳那一份来自期刊文章的附件，文章标为开放获取，但页面上没有查到具体的 CC 版本，数据本身出自日本 NIMS 材料数据库，因此只在本地使用，不随仓库转发。
+
 每个文件夹中，`raw/` 是原始文件，`prep/` 是整理代码、整理后的表和说明，`runs/` 是训练结果。
+
+## P3：预测新样品（2026-12-30）
+
+两类实测。一类是脚本做的留出验证：每份数据留出 20% 的配方或批次当“新样品”，其余按规矩分 train 和 test，训练后预测这批新样品，和藏起来的实测值比。20 份数据各换 3 个种子，共 60 次，全部跑通。按时间划分的 4 份换种子结果一样，统计时只算一次，所以下面的分母是 40 次数值预测和 12 次类别预测。
+
+| 看什么 | 结果 |
+| --- | --- |
+| 新样品误差不超过报告值的 1.3 倍 | 34 / 40 |
+| 好过“直接猜中位数” | 36 / 40 |
+| 90% 范围的实际覆盖率 | 平均 89.4%，35 / 40 次不低于 85% |
+| 用全部数据重训比只用 train 更准 | 33 / 40，平均降低 13.1%（类别预测持平） |
+| “谨慎”的样品确实更不准 | 数值 27 / 37，平均高 165%；类别 12 / 12，正确率平均低 23 个百分点 |
+
+覆盖率明显不足的 4 次（最低 7.4%，帕金森和建筑能耗），分组数都很少，报告首页本来就判为“探索”或“结论相反”，并写明了 test 上的覆盖率。
+
+另一类是 agent 独立实测：6 份不同的公开数据，只给原始文件和一句话需求，真值不在工作目录里，结果见 [PLAN-V3.md](../PLAN-V3.md) 9.7 节。
 
 ## P2：让 agent 整理杂乱数据（2026-12-30）
 
