@@ -18,7 +18,7 @@
   </div>
   {% for p in c.paras %}<p>{{ p }}</p>{% endfor %}
   <ul class="points">{% for a, b in c.points %}<li><b>{{ a }}</b>{{ b }}</li>{% endfor %}</ul>
-  <p class="meta" style="margin:0">{% if f.known.blocks == f.known.rows %}模型用 {{ f.known.rows | count }} 行已有数据训练。{% else %}模型用 {{ f.known.blocks | count }} 个{{ f.known.block_name }}、{{ f.known.rows | count }} 行已有数据训练。{% endif %}{ now }</p>
+  <p class="meta" style="margin:0">{% if f.known.blocks == f.known.rows %}模型用 {{ f.known.rows | count }} 行已有数据训练。{% else %}模型用 {{ f.known.blocks | count }} 个{{ f.known.block_name }}、{{ f.known.rows | count }} 行已有数据训练。{% endif %}{{ now }}</p>
 </section>
 <noscript><section><p>图表需要浏览器允许运行脚本。文字和表格版见同一文件夹的 report.md。</p></section></noscript>
 

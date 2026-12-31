@@ -64,6 +64,29 @@ def test_a1_every_algorithm_still_works(cli, save):
         assert set(board(r)["algorithm"]) == names | {"baseline"} and (board(r)["status"] == "完成").all()
 
 
+def test_a1_convergence_note_only_looks_at_the_chosen_params():
+    """没有收敛的提醒只看被选中的那组参数，不受淘汰掉的参数牵连。"""
+    import models, train
+    from types import SimpleNamespace
+    algo = models.Algorithm("fake", "假模型", "只用来测试", ({"a": 1}, {"a": 2}))
+    p = SimpleNamespace(y=np.arange(3.0))
+    folds = [(np.array([0, 1]), np.array([2])), (np.array([1, 2]), np.array([0]))]
+
+    def runner_where(rough):
+        """rough 是没收敛的那组参数；它的损失由 loss 决定。"""
+        def runner(jobs):
+            return [(1.0 if job[3]["a"] != rough else loss, None, job[3]["a"] == rough, np.zeros(len(job[6])))
+                    for job in jobs]
+        return runner
+
+    loss = 2.0          # 没收敛的那组更差，不会被选中
+    chosen = train.tune(algo, p, folds, 0, runner_where(2), None)
+    assert chosen["params"] == {"a": 1} and chosen["unsettled"] == 0.0
+    loss = 0.5          # 没收敛的那组反而更好，这时才该提醒
+    chosen = train.tune(algo, p, folds, 0, runner_where(2), None)
+    assert chosen["params"] == {"a": 2} and chosen["unsettled"] == 1.0
+
+
 def test_a1_neural_network_is_two_layers_and_adapts_to_size():
     """第四种方法是两层神经网络：网格都是两层；行数多时只用 adam，并让它提前停止。"""
     import models

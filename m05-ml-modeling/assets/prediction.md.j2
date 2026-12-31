@@ -8,7 +8,7 @@
 - **{{ a }}**：{{ b }}
 {% endfor %}
 
-{% if f.known.blocks == f.known.rows %}模型用 {{ f.known.rows | count }} 行已有数据训练。{% else %}模型用 {{ f.known.blocks | count }} 个{{ f.known.block_name }}、{{ f.known.rows | count }} 行已有数据训练。{% endif %}{ now }。带图表的版本见同一文件夹的 `report.html`。
+{% if f.known.blocks == f.known.rows %}模型用 {{ f.known.rows | count }} 行已有数据训练。{% else %}模型用 {{ f.known.blocks | count }} 个{{ f.known.block_name }}、{{ f.known.rows | count }} 行已有数据训练。{% endif %}{{ now }}。带图表的版本见同一文件夹的 `report.html`。
 
 ## 每个新样品的预测
 

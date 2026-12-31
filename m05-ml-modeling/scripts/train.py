@@ -73,21 +73,21 @@ class Runner:
 def tune(algo, p, folds, seed, runner, deadline):
     """返回最好的参数、它在各折的损失和预测。中途超时返回 None。"""
     tried = models.grid(algo, p)
-    table, errors, unsettled, runs, guesses = np.full((len(tried), len(folds)), np.nan), [], 0, 0, {}
+    table = np.full((len(tried), len(folds)), np.nan)
+    rough = np.zeros((len(tried), len(folds)))   # 这一折有没有在迭代上限内收敛
+    errors, guesses = [], {}
     for j, (fit, check) in enumerate(folds):
         if deadline is not None and time.monotonic() > deadline:
             return None
         for i, (value, error, flag, guess) in enumerate(
                 runner([(algo.name, p, p.y, params, seed, fit, check) for params in tried])):
-            table[i, j], guesses[i, j] = value, guess
-            unsettled += flag
-            runs += 1
+            table[i, j], guesses[i, j], rough[i, j] = value, guess, flag
             if error:
                 errors.append(error)
     if np.isnan(table).any(axis=1).all():
         raise RuntimeError(errors[0] if errors else "没有得到有效结果")
     i = int(np.argmin(np.where(np.isnan(table).any(axis=1), np.inf, np.nan_to_num(table).mean(axis=1))))
-    return {"params": tried[i], "tried": tried, "folds": table[i], "unsettled": unsettled / max(runs, 1),
+    return {"params": tried[i], "tried": tried, "folds": table[i], "unsettled": float(rough[i].mean()),
             "held": np.concatenate([guesses[i, j] for j in range(len(folds))])}
 
 
